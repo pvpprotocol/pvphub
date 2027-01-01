@@ -567,3 +567,39 @@ test("player ticket ids page without an unbounded return", async () => {
   assert.deepEqual(await jackpot.playerTicketIdsRange(aliceAddr, 3, 10), []);
   assert.deepEqual(await jackpot.playerTicketIdsRange(aliceAddr, 0, 0), []);
 });
+
+test("winning ticket claim: blocked winner credited claimable, paid once", async () => {
+  const now = (await provider.getBlock("latest")).timestamp;
+  const firstDay = Math.floor(now / 86400) * 86400 + 172800;
+  const deployOne = async (art, signer, ...args) => {
+    const c = await new ethers.ContractFactory(art.abi, art.bytecode, signer).deploy(...args);
+    await c.deployed(); return c;
+  };
+  const token = await deployOne(artifacts.malformedToken, owner);
+  const feeds = [];
+  for (let i = 0; i < 7; i++) feeds.push(await deployOne(artifacts.feed, owner, 8));
+  const jackpot = await deployOne(artifacts.jackpot, owner,
+    await owner.getAddress(), await treasury.getAddress(),
+    await guardian.getAddress(), token.address,
+    feeds.map((f) => f.address), firstDay, USD(1000));
+  await jackpot.setPaused(false);
+  for (const p of [alice, bob]) {
+    await token.connect(p).faucet(USD(1000));
+    await token.connect(p).approve(jackpot.address, USD(1000));
+  }
+  for (const feed of feeds) await feed.pushRound(ethers.BigNumber.from(1000).mul(1e8), now);
+  await buyAndSubmit(jackpot, alice, 0, USD(10), firstDay, 95000);
+  await buyAndSubmit(jackpot, bob, 0, USD(10), firstDay, 94000);
+  await settleDay(feeds[0], jackpot, 0, USD(10), firstDay, 95000);
+  const aliceAddr = await alice.getAddress();
+  await token.setBlockedRecipient(aliceAddr);
+  await jackpot.connect(alice).claimTicket(0);
+  // Pool 20, prize 18 credited exactly, treasury already paid 2.
+  assert.equal((await jackpot.claimable(aliceAddr)).toNumber(), USD(18).toNumber());
+  assert.equal((await token.balanceOf(await treasury.getAddress())).toNumber(), USD(2).toNumber());
+  await assert.rejects(jackpot.connect(alice).claimTicket(0));
+  await token.setBlockedRecipient(ethers.constants.AddressZero);
+  const before = await token.balanceOf(aliceAddr);
+  await jackpot.connect(alice).withdraw();
+  assert.equal((await token.balanceOf(aliceAddr)).sub(before).toNumber(), USD(18).toNumber());
+});

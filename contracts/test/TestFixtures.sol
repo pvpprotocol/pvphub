@@ -11,9 +11,17 @@ contract MalformedToken {
     mapping(address => mapping(address => uint256)) public allowance;
     // 0 normal, 1 malformed return, 2 false return, 3 revert.
     uint256 public transferMode;
+    // When set, transfers to this recipient revert while every
+    // other recipient is paid normally. Proves one blocked winner
+    // cannot block the other payout shares.
+    address public blockedRecipient;
 
     function setTransferMode(uint256 mode) external {
         transferMode = mode;
+    }
+
+    function setBlockedRecipient(address recipient) external {
+        blockedRecipient = recipient;
     }
 
     function faucet(uint256 amount) external {
@@ -27,6 +35,7 @@ contract MalformedToken {
 
     function transfer(address to, uint256 amount) external returns (bool) {
         require(balanceOf[msg.sender] >= amount, "insufficient balance");
+        if (to == blockedRecipient) revert("recipient blocked");
         if (transferMode == 3) revert("transfer blocked");
         if (transferMode == 2) return false;
         if (transferMode == 1) {

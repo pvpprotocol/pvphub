@@ -259,7 +259,15 @@ async function deployBundle(ethers, signer, config, artifacts) {
   const deploy = async (artifact, args) => {
     const factory = new ethers.ContractFactory(
       artifact.abi, artifact.evm.bytecode.object, signer);
-    const contract = await factory.deploy(...args);
+    // Explicit gas limit and low priority fee: the arena is close
+    // to the deployed size limit, RPC gas estimation can fail with
+    // code storage out of gas, and default priority fees waste the
+    // deployer balance on this chain.
+    const contract = await factory.deploy(...args, {
+      gasLimit: 8000000,
+      maxFeePerGas: ethers.utils.parseUnits("0.05", "gwei"),
+      maxPriorityFeePerGas: ethers.utils.parseUnits("0.01", "gwei"),
+    });
     await contract.deployed();
     return contract;
   };
