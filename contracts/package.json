@@ -12,7 +12,7 @@
   "name": "pvphub-contracts",
   "private": true,
   "scripts": {
-    "test": "node --test test/arena.test.js test/jackpot.test.js test/mainnet-dry-run.test.js",
+    "test": "node --test test/arena.test.js test/jackpot.test.js test/mainnet-dry-run.test.js test/testnet-bundle.test.js",
     "compile": "node test/compile-check.js"
   },
   "version": "1.0.0"
