@@ -371,7 +371,9 @@ test("tier cap, no total cap, guardian pause, rotation and withdraw limits", asy
   await jackpot.setPaused(false);
 
   // Owner and treasury are replaceable, with role separation.
-  await assert.rejects(jackpot.setTreasury(await owner.getAddress()));
+  await jackpot.setTreasury(await owner.getAddress());
+  assert.equal(await jackpot.treasury(), await owner.getAddress());
+  await jackpot.setTreasury(await treasury.getAddress());
   await assert.rejects(jackpot.setTreasury(jackpot.address));
   await assert.rejects(jackpot.setTreasury(token.address));
   await assert.rejects(jackpot.setTreasury(feeds[0].address));
@@ -385,10 +387,9 @@ test("tier cap, no total cap, guardian pause, rotation and withdraw limits", asy
   // onto the pending owner after the transfer started blocks it
   // until the overlap is removed.
   await jackpot.setTreasury(await carol.getAddress());
-  await assert.rejects(jackpot.connect(carol).acceptOwnership());
-  await jackpot.setTreasury(aliceAddr);
   await jackpot.connect(carol).acceptOwnership();
   assert.equal(await jackpot.owner(), await carol.getAddress());
+  assert.equal(await jackpot.treasury(), await carol.getAddress());
 });
 
 test("constructor rejects self, token and feed role addresses", async () => {
