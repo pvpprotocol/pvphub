@@ -70,6 +70,24 @@ as soon as the void is recorded. If no report arrives inside the
 window, anyone can call `emergencyRefund` and both players are
 refunded in full with zero fees.
 
+Emergency controls interact with this workflow. The level 1 intake
+pause stops new questions and entry but does not by itself block a
+result report, settlement or refund. A level 2 freeze of the arena
+settlement and oracle lane temporarily blocks result recording and
+settlement, a freeze of the refunds and cancel lane temporarily
+blocks `emergencyRefund`, and a freeze of the claims and
+withdrawals lane temporarily blocks claim distribution and
+withdrawal. Guardian freezes are capped at 2 hours with a 24-hour
+cooldown per lane after a guardian hold; the owner can unfreeze or
+extend in steps of at most 24 hours up to 10 days from the first
+freeze of that incident on that lane, and the lane reopens
+automatically at expiry. A freeze does not extend the settlement
+window: if the window passes while the settlement and oracle lane
+is frozen, the report can no longer be recorded for that question
+and the emergency refund rule applies once the refunds lane is
+open. Read-only access stays open, so the workflow and users can
+read freeze state and expiry on-chain. See `../SECURITY.md`.
+
 ## Workflow requirements
 
 - Trigger: an HTTP trigger carrying only the arena address and the
@@ -159,5 +177,10 @@ the platform settles under its own rules.
   not change the 90-minute result, verify a second report reverts,
   and verify reports from any other caller or workflow identity
   revert.
+- Emergency freeze rehearsal for sports: the settlement and oracle
+  lane freeze blocks report recording and settlement without
+  extending the settlement window, the refunds lane freeze blocks
+  `emergencyRefund`, expiry reopens each lane automatically, and
+  read-only freeze state stays available throughout.
 - Until those items are verified, sports questions stay off mainnet.
   Crypto duels do not depend on this workflow.

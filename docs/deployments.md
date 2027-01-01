@@ -22,6 +22,14 @@ Explorer: https://explorer.testnet.chain.robinhood.com
    `contracts/package.json`).
 3. Check the constructor arguments and immutable feeds recorded in the
    deployment transaction.
+4. Check the emergency control state in the verified source and
+   on-chain: intake pause state, and for each exit lane whether a
+   freeze is active and when it expires. A deployment has the level 2
+   lane freezes only when its verified source includes them. Guardian
+   freezes are capped at 2 hours with a 24-hour cooldown per lane,
+   owner extensions are in steps of at most 24 hours up to 10 days
+   per incident and lane, and lanes reopen automatically at expiry.
+   See [../SECURITY.md](../SECURITY.md).
 
 ## Mainnet
 

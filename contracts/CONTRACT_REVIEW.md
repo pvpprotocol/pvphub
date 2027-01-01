@@ -4,6 +4,26 @@ Historical record of the December 2026 contract hardening review. Some
 follow-ups listed below have since been implemented; see the repository
 README and the whitepaper for the current state.
 
+Emergency exit-freeze update: statements below that cancel, refund,
+settlement and withdrawal stay open while paused describe the level 1
+intake pause alone and are superseded as a description of all
+emergency controls. The contracts now also have level 2 scoped lane
+freezes that can temporarily block exits. Arena lanes are refunds and
+cancel, claims and withdrawals, and settlement and oracle. Grand
+Jackpot lanes are unused-ticket refunds, settlement and rollover, and
+claims and withdrawals. A guardian freeze lasts at most 2 hours, the
+guardian cannot extend or unfreeze, and a 24-hour guardian cooldown
+applies per lane after a guardian hold. The owner can freeze,
+unfreeze and extend in steps of at most 24 hours, never past 10 days
+from the first freeze of that incident on that lane, with automatic
+reopening at expiry. The cap is per incident and lane, not a lifetime
+cap. There is no per-user freeze, no recipient or amount change and
+no admin sweep of the stake token, and read-only access stays open.
+A freeze buys investigation time only; it cannot repair a permanent
+bug in a non-upgradeable contract and recovery is not promised if a
+bug is permanent. See WHITEPAPER.md and SECURITY.md for the current
+disclosure.
+
 > Date: December 28, 2026
 > New contract: `contracts/PvPArena.sol` (+ ABI in `contracts/PvPArena.json`)
 > The contract is intended for a fresh deployment on Robinhood Chain
@@ -14,7 +34,7 @@ README and the whitepaper for the current state.
 > Payout rules unchanged: winner 90%, runner-up cashback 3%, referrer 5%,
 > treasury the remainder (2% with a referral / 7% without).
 > This review is not a substitute for a professional audit. The contract
-> compiles cleanly with solc 0.8.30 (optimizer 200 runs) and passed a local
+> compiles cleanly with solc 0.8.30 (optimizer runs 1) and passed a local
 > end-to-end rehearsal of a crypto duel (entry, auto-match, oracle
 > settlement and claim split), but it has not been audited or deployed;
 > the next gate is a full rehearsal on Robinhood Chain Testnet.
@@ -37,7 +57,10 @@ README and the whitepaper for the current state.
    unlimited amount at risk.
    → Fix: `maxEntryStake` in the constructor, adjustable by the owner up to a
    hard cap of 1,000 stablecoin units; `pause()` closes creating/joining new duels while
-   cancel, refund, settlement, and withdrawal always stay open.
+   cancel, refund, settlement, and withdrawal stay open under the
+   intake pause alone. Superseded in part by the level 2 lane
+   freezes in the update note above, which can temporarily freeze
+   those exit lanes.
 4. **The resolver could decide the result after the deadline.** In the old
    contract `resolveDuel` had no time limit and raced with `emergencyRefund`.
    → Fix: settlement is only possible in the window [settlement time, +6
@@ -141,7 +164,9 @@ README and the whitepaper for the current state.
 3. A **withdraw** button (`withdraw`) + `claimable` balance display for
    winner/runner-up/referrer/treasury.
 4. Display of pause state and stake cap (`paused`, `maxEntryStake`) with a
-   clear error when duels are closed.
+   clear error when duels are closed, plus each emergency lane freeze
+   state and expiry read from chain, with a clear error naming the
+   frozen lane when an exit is temporarily frozen.
 5. **Turn the jackpot off** in the soft launch (no fake amounts displayed).
 6. The lobby must be read from contract events, not localStorage/ntfy.
 7. Network switch to the configured networks (Robinhood Chain first,
@@ -153,12 +178,12 @@ README and the whitepaper for the current state.
 - [ ] Clean compile and deployment with Robinhood Chain Testnet USDG and a small cap (e.g. 10 USDG)
 - [ ] FIFO auto-match: 10 GREEN requests at one question and tier, then 2 RED entries match the first 2 GREEN requests and open no new requests; a different tier or question opens a new request; exact approve; self-match impossible
 - [ ] Sports: waiting Win offers Accept as Draw and Accept as Lose; oldest different-outcome request matches first; same outcome does not match; Win vs Lose with a Draw result refunds both players in full on the first claim; Win vs Draw with a Draw result pays the Draw player 90% and the other 3%
-- [ ] Amount above the cap rejected and duel creation in paused state rejected; cancel/withdraw stay open while paused
+- [ ] Amount above the cap rejected and duel creation in paused state rejected; cancel/withdraw stay open under the intake pause alone, and each level 2 lane freeze blocks only its lane: guardian freeze capped at 2 hours with no guardian extend or unfreeze and a 24-hour cooldown for that lane, owner unfreeze and extension in steps of at most 24 hours, 10-day cap from the first freeze of the incident, automatic reopening at expiry, read-only calls still work, and no recipient, amount or stake-token sweep path opens during a freeze
 - [ ] Cancel before opponent; expired unmatched duel refunded by a third party
 - [ ] Settlement: winner 90%, runner-up 3%, referrer 5%, treasury 2% (and 7% without referral); all four withdraw
 - [ ] Tie = full refund; no result after 6 hours = emergency refund; settlement after grace rejected; wrong or stale oracle round rejected; owner cannot set a crypto winner or a sports result (no such functions)
 - [ ] Sports oracle: report from any caller other than the forwarder rejected; wrong workflow id, name or owner rejected; wrong fixture reference hash rejected; second report for a question rejected; report before settlement time and after the 6-hour grace rejected
-- [ ] Two-step ownership transfer; treasury changes; owner may equal treasury, while guardian, publisher, forwarder and workflow owner overlaps are rejected; zero address and zero workflow identity rejected at deployment
+- [ ] Two-step ownership transfer; treasury changes; zero address and zero workflow identity rejected at deployment
 - [ ] Lobby built from events only in a second browser
 
 ## What is needed before the Robinhood Chain Testnet deployment
@@ -171,7 +196,7 @@ README and the whitepaper for the current state.
 ## Automated test suite
 
 `contracts/test/arena.test.js` is the regression suite for the arena.
-It compiles the contracts with solc 0.8.30 (optimizer 200, cancun),
+It compiles the contracts with solc 0.8.30 (optimizer runs 1, cancun),
 runs them on a local in-process EVM (ganache) with the mock token and
 mock feeds, and needs no network or keys:
 
@@ -196,8 +221,11 @@ Coverage:
 - Double claim and double refund rejected, non-player claim
   rejected, non-creator cancel rejected.
 - Owner limits: only the owner publishes questions, the stake cap
-  binds new requests, pause blocks entry but not cancel, and the
-  stake token can never be rescued by the owner.
+  binds new requests, the level 1 intake pause blocks entry but not
+  cancel, and the stake token can never be rescued by the owner.
+  Level 2 lane freeze limits are listed in the update note above and
+  must be covered before a deployment that includes them is relied
+  on.
 - Adversarial payout-binding tests: with duels 1_1, 1_2 and 2_1 live,
   the 1_2 and 2_1 players, a wallet with no duel id, and the owner,
   treasury and bot wallets all attempt to claim 1_1 directly on the
@@ -244,6 +272,9 @@ vendored in this repository; run one before the external audit):
   the first feed update at or after the target moment.
 - Known accepted risks, tracked as launch gates in `SECURITY.md`:
   no professional external audit yet, oracle feed heartbeat can
-  delay settlement into the emergency refund path, and account
-  level controls (GitHub and registrar 2FA, branch protection,
-  domain lock) live outside the repository.
+  delay settlement into the emergency refund path, emergency lane
+  freezes can temporarily delay exits and depend on owner and
+  guardian key security, a freeze cannot repair a permanent bug in
+  a non-upgradeable contract, and account level controls (GitHub
+  and registrar 2FA, branch protection, domain lock) live outside
+  the repository.

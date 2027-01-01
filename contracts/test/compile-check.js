@@ -1,6 +1,6 @@
 "use strict";
 
-// Production compile check: solc 0.8.30, optimizer 200, viaIR, cancun.
+// Production compile check: solc 0.8.30, optimizer runs 1, viaIR, cancun.
 // viaIR is required: the arena exceeds the 24576 byte deployed
 // size limit under the legacy pipeline.
 // Fails on any error or warning so CI catches compiler drift.
@@ -21,7 +21,7 @@ const input = {
   language: "Solidity",
   sources,
   settings: {
-    optimizer: { enabled: true, runs: 200 },
+    optimizer: { enabled: true, runs: 1 },
     viaIR: true,
     evmVersion: "cancun",
     outputSelection: { "*": { "*": ["abi", "evm.deployedBytecode.object"] } },

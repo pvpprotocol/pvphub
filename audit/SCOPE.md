@@ -13,7 +13,7 @@ and confirm the counting method in the engagement terms.
 | `contracts/PvPJackpot.sol` | about 680 | Grand Jackpot: generic per-tier tickets, predictions, pool settlement, claim, refund, rollover, pause, caps, roles |
 
 Solidity total for the primary scope: about 2,180 gross lines in two
-contracts. Compiler: solc 0.8.30, cancun target, optimizer 200 runs, viaIR
+contracts. Compiler: solc 0.8.30, cancun target, optimizer runs 1, viaIR
 (see `contracts/package.json` and `contracts/test/compile-check.js`).
 No proxy and no upgrade path. No `delegatecall` or `selfdestruct` is
 expected; confirm this in the report.
@@ -57,10 +57,15 @@ expected; confirm this in the report.
 
 Confirm in code, not only in documentation, who can do what:
 
-- Owner: pause and unpause, caps, treasury and role updates,
+- Owner: pause and unpause intake, freeze and unfreeze an
+  emergency lane, extend a freeze in steps of at most 24 hours
+  to 10 days from the incident start, tier cap, treasury and
+  role updates,
   two-step ownership transfer. Must not be able to move escrowed
   player funds or change a recorded result.
-- Guardian: pause only. Must not unpause or change settings.
+- Guardian: pause intake and freeze one lane for at most
+  2 hours, with a 24 hour cooldown per lane after a guardian
+  hold. Must not unpause, unfreeze, extend or change settings.
 - Treasury: receives its recorded share. No spending power in the
   contracts.
 - Question publisher: publishes questions only. Must not decide
@@ -75,19 +80,17 @@ Confirm in code, not only in documentation, who can do what:
   permissionless settlement triggers, expiry and emergency refunds,
   claim distribution, and withdrawal of own credited balance only.
 
-Owner and treasury may be the same wallet. Guardian, publisher,
-sports forwarder and sports workflow owner must differ from each
-other and from the owner/treasury wallet, enforced in the
-constructors and in every admin update. Verify the mainnet gate
-still requires a separate treasury from the owner multisig. Both contracts start paused, cap the highest playable tier,
-and cap total escrow. Verify each claim and look for bypasses,
+Owner, treasury, guardian, publisher, and sports forwarder must be
+different addresses, enforced in the constructors and in every admin
+update. Both contracts start paused, cap the highest playable tier,
+with no total escrow cap. Verify each claim and look for bypasses,
 including through role updates after deployment.
 
 ## Questions the audit should answer
 
 1. Can any address take, redirect, double-claim, or lock another
    player's stake, ticket value, prize, cashback, referral share, or
-   treasury share, in any state, including pause, expiry, void,
+   treasury share, in any state, including intake pause, lane freeze, expiry, void,
    tie, rollover, and emergency refund?
 2. Is pot and pool accounting exact in every path, including
    rounding, partial claims, transferred tickets, unused tickets,
@@ -97,14 +100,14 @@ including through role updates after deployment.
 4. Can matching be gamed: self-match, queue jumping, tier or
    question confusion, outcome confusion, or entry after the
    deadline?
-5. Do caps, pause, and role separation hold under adversarial calls,
-   and can funds always exit through cancel, refund, claim, or
-   withdraw while paused?
+5. Do the tier cap, intake pause, lane freezes and role
+   separation hold under adversarial calls? Can a freeze be
+   extended past 10 days, applied to one user, or used to change
+   a recipient or amount? Does every lane reopen at expiry?
 6. What breaks if the stake token pauses, blacklists an address, or
    behaves unexpectedly, and if an oracle feed is stale, late, or
    missing rounds?
 7. Which bot or frontend failures can lose funds or rig a result,
    and which are only display or liveness problems?
-8. Is the code safe to raise above the soft-launch caps ($1 and $5
-   tiers, $500 total escrow per contract), and what must change
-   first?
+8. Is the code safe to raise above the soft-launch tier cap ($1
+   and $5 tiers, no total escrow cap), and what must change first?

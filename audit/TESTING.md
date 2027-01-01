@@ -14,7 +14,7 @@ npm test
 ```
 
 - `npm run compile` runs `test/compile-check.js` with solc 0.8.30,
-  cancun target, optimizer 200 runs and viaIR, which the arena
+  cancun target, optimizer runs 1 and viaIR, which the arena
   needs to stay under the deployed size limit. Expect zero errors.
 - `npm test` runs the arena, jackpot, and mainnet dry-run suites on
   a local in-process EVM with mock token and mock feeds:

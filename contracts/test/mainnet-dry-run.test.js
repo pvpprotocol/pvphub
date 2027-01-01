@@ -19,9 +19,7 @@ function validConfig() {
     sportsForwarder: addr(6),
     stakeToken: addr(7),
     maxEntryStakeUsd: 5,
-    arenaTotalExposureCapUsd: 500,
     jackpotMaxTicketTierUsd: 5,
-    jackpotTotalExposureCapUsd: 500,
     arenaFeeds: { BTC: addr(11), ETH: addr(12), SOL: addr(13), HYPE: addr(14), BNB: addr(15) },
     jackpotFeeds: [addr(11), addr(12), addr(23), addr(24), addr(25), addr(26), addr(27)],
     sportsWorkflowId: "0x" + "ab".repeat(32),
@@ -44,7 +42,6 @@ test("valid soft launch config passes and starts paused", () => {
   const summary = constructorSummary(config);
   assert.equal(summary.dryRunOnly, true);
   assert.equal(summary.arena.maxEntryStake, "5000000");
-  assert.equal(summary.arena.totalExposureCap, "500000000");
   assert.equal(summary.arena.startsPaused, true);
   assert.equal(summary.jackpot.maxTicketTier, "5000000");
   assert.equal(summary.jackpot.startsPaused, true);
@@ -55,7 +52,6 @@ test("testnet chain, shared roles and high tiers are rejected", () => {
   config.chainId = 46630;
   config.publisher = config.priceKey;
   config.maxEntryStakeUsd = 10;
-  config.jackpotTotalExposureCapUsd = 100000;
   config.attestations.ownerIsMultisig = false;
   const errors = validateConfig(config, NOW).join("\n");
   assert.match(errors, /testnet chain/);
@@ -84,12 +80,10 @@ test("stake token, workflow owner and feed consistency are enforced", () => {
   config.stakeToken = config.treasury;
   config.sportsWorkflowOwner = config.publisher;
   config.jackpotFeeds[0] = addr(99);
-  config.jackpotTotalExposureCapUsd = 1;
   const errors = validateConfig(config, NOW).join("\n");
   assert.match(errors, /stakeToken must not be the treasury/);
   assert.match(errors, /sportsWorkflowOwner must not be the publisher/);
   assert.match(errors, /same BTC feed/);
-  assert.match(errors, /jackpotTotalExposureCapUsd must cover/);
 });
 
 test("first jackpot day must be a future UTC midnight", () => {

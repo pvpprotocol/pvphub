@@ -51,22 +51,45 @@ Out of scope:
   the owner, or anyone else, to set a winner manually.
 - Sports results are accepted only from the oracle forwarder and
   workflow identity fixed in the constructor.
-- The owner cannot rescue the stake token, cannot move duel or
-  pool funds, and pausing blocks only new entry, ticket purchases,
-  prediction submission and question creation. Cancel, refund,
-  settlement, claim, carry and withdraw always remain available.
+- The owner cannot rescue or sweep the stake token and cannot move
+  duel or pool funds. Emergency controls have two levels. Level 1
+  is an intake pause: the guardian or owner can stop new questions
+  and duel entry in the arena and ticket purchases and prediction
+  submission in Grand Jackpot, and only the owner can unpause.
+  Level 1 alone does not block cancel, refund, settlement, claim,
+  carry or withdraw, and it has no automatic expiry. Level 2 is a
+  scoped lane freeze that can temporarily block exits: arena
+  refunds and cancel, arena claims and withdrawals, arena
+  settlement and oracle result recording, jackpot unused-ticket
+  refunds, jackpot settlement and rollover, and jackpot claims and
+  withdrawals are separate lanes. Earlier wording that a pause
+  could never lock funds no longer describes level 2.
+- A guardian lane freeze lasts at most 2 hours. The guardian
+  cannot extend a freeze, unfreeze a lane, unpause intake or
+  change settings, and a 24-hour guardian cooldown applies to a
+  lane after a guardian hold on that lane ends. The owner can
+  freeze and unfreeze a lane and extend an active freeze in steps
+  of at most 24 hours each, but no freeze can run past 10 days
+  from the first freeze of that incident on that lane. A lane
+  reopens automatically at expiry. The 10-day cap is per incident
+  and per lane, not a lifetime cap, so players trust the owner
+  multisig not to abuse or repeat freezes, and trust the owner and
+  guardian keys not to be compromised.
+- A freeze applies to a whole lane for every wallet. There is no
+  per-user freeze, and a freeze cannot change a recorded recipient
+  or amount. Read-only access stays open during a pause or freeze.
+  A freeze buys investigation time only: the contracts are not
+  upgradeable, a freeze cannot repair a permanent bug or force a
+  payout through a permanently broken path, recovery is not
+  promised if a bug is permanent, and the lane reopens at expiry
+  even if the problem is unresolved.
 - `withdraw()` in both contracts pays only the caller own credited
   balance. There is no recipient or amount parameter and no admin
   withdraw path.
-- Both contracts start paused, cap the highest playable tier and
-  cap total escrow held. A guardian address can pause but cannot
-  unpause or change settings. Owner and treasury may be the same
-  founder wallet so protocol fees go to that wallet. Guardian,
-  publisher, sports forwarder and sports workflow owner must
-  differ from each other and from the owner/treasury wallet,
-  enforced in the constructors and in every admin update. The
-  mainnet launch gate still requires a separate treasury from the
-  owner multisig.
+- Both contracts start paused, cap the highest playable tier. There is
+  no total escrow cap: any number of players may enter. Owner, treasury, guardian, publisher
+  and sports forwarder must be different addresses, enforced in
+  the constructors and in every admin update.
 - Entry closes at candle open or kickoff, enforced by the contract.
 
 ## Launch gates
@@ -76,10 +99,13 @@ to launch faster:
 
 1. **Testnet rehearsal first.** A full rehearsal duel (publish,
    enter, match, settle, claim) plus expiry, cancel and emergency
-   refund paths on testnet before any mainnet deployment.
-2. **Low initial caps.** Mainnet starts with only the $1 and $5
-   tiers open and a $500 total escrow cap per contract. Caps are
-   raised only in steps, after live operation without incidents.
+   refund paths on testnet before any mainnet deployment. Rehearse
+   the intake pause and each lane freeze as well: guardian 2-hour
+   limit and 24-hour lane cooldown, owner unfreeze and extension,
+   the 10-day cap, and automatic reopening at expiry.
+2. **Low initial tier cap.** Mainnet starts with only the $1 and $5
+   tiers open. There is no total escrow or participant cap. The
+   tier cap is raised only in steps, after live operation without incidents.
    The dry-run deployment validator cannot deploy or spend.
 3. **External audit before raising caps.** The local test suite and
    internal review are not a substitute for a professional audit.
@@ -108,11 +134,11 @@ to launch faster:
 Before announcing a deployment:
 
 - [ ] Compile from the tagged source with solc 0.8.30, optimizer
-      200 runs, cancun, and confirm zero errors and warnings.
+      runs 1, cancun, and confirm zero errors and warnings.
 - [ ] Run the contract test suite: `cd contracts && npm install && npm test`.
 - [ ] Verify constructor parameters on-chain after deployment:
       stake token, treasury, guardian, publisher, `maxEntryStake`,
-      `maxTicketTier`, both total exposure caps, all feed
+      `maxTicketTier`, all feed
       addresses, sports forwarder and workflow identity, owner.
       Confirm both contracts read `paused()` true before unpausing.
 - [ ] Confirm each feed address against the official oracle
@@ -123,6 +149,13 @@ Before announcing a deployment:
 - [ ] Confirm `paused()` is false only when entry is meant to open,
       and that the site configuration points at the new arena
       address and deployment block.
+- [ ] Confirm every emergency lane in both contracts reads open
+      before entry opens, and that the verified source enforces the
+      2-hour guardian freeze limit, the 24-hour guardian cooldown
+      per lane, owner extension steps of at most 24 hours, and the
+      10-day absolute cap per incident and lane with automatic
+      reopening at expiry. Confirm the site displays intake pause
+      and lane freeze state and expiry from chain reads.
 - [ ] Publish the arena address through the site and repository so
       users can check they are interacting with the real contract.
 
@@ -130,8 +163,8 @@ Before announcing a deployment:
 
 | Role | Can | Cannot |
 | --- | --- | --- |
-| Owner | Pause and unpause, replace guardian, treasury and question publishers, raise or lower the tier and total exposure caps, deactivate a question, rescue unrelated non-stake tokens, start a two-step ownership transfer | Move escrowed stake, set a winner, change oracle feeds, block cancel, refund, settlement, claim or withdraw |
-| Guardian | Pause only | Unpause or change any setting |
+| Owner | Pause and unpause intake, freeze and unfreeze an emergency lane, extend an active lane freeze in steps of at most 24 hours up to 10 days from the first freeze of that incident and lane, replace guardian, treasury and question publishers, raise or lower the tier cap, deactivate a question, rescue unrelated non-stake tokens, start a two-step ownership transfer | Move or sweep escrowed stake, set a winner, change oracle feeds, freeze a single user, change a recorded recipient or amount, keep one lane freeze incident past 10 days |
+| Guardian | Pause intake, freeze one emergency lane for at most 2 hours subject to the 24-hour cooldown for that lane after a guardian hold | Unpause, unfreeze, extend a freeze, move funds or change any setting |
 | Question publisher | Publish crypto and sports questions within the contract time and symbol rules | Settle, change settings or move funds |
 | Treasury | Receive the recorded treasury share | Any contract action |
 | Sports forwarder | Deliver the sports result report for the workflow identity fixed in the constructor | Publish questions or move funds |
@@ -143,20 +176,41 @@ before real funds, and cap raises follow the launch gates above.
 Role separation is enforced in the constructors and on every admin
 update, including ownership acceptance.
 
-## Pause procedure
+## Emergency pause and freeze procedure
 
 If a vulnerability or oracle failure is suspected:
 
-1. Call `pause()` from the owner wallet. This stops new questions
-   and new entries. Existing duels can still cancel, refund, settle
-   and claim, so user funds are never locked by the pause.
-2. Post a notice on the site and repository describing the pause
-   without disclosing exploit details.
-3. Reproduce against the local test suite, fix, add a regression
-   test, and redeploy a new contract. The arena is not upgradeable;
-   there is no proxy and no admin path to change its logic.
-4. Migrate by pointing the site configuration at the new arena and
-   keeping the old contract readable for claims and refunds.
+1. Pause intake first (level 1). The guardian or owner can pause;
+   only the owner can unpause, and intake stays closed until then.
+   Level 1 alone leaves cancel, refund, settlement, claim and
+   withdraw open.
+2. Freeze only the affected exit lane or lanes (level 2) when
+   leaving a lane open would let a bug or attack move money. Name
+   the contract and lane in the incident record: arena refunds and
+   cancel, claims and withdrawals, or settlement and oracle; or
+   jackpot unused-ticket refunds, settlement and rollover, or
+   claims and withdrawals. A guardian freeze gives at most 2 hours
+   and cannot be extended or lifted by the guardian. The owner
+   decides before expiry whether to unfreeze or extend in steps of
+   at most 24 hours, never past 10 days from the first freeze of
+   that incident on that lane. The lane reopens automatically at
+   expiry, so an unresolved problem must be treated as live again
+   at that moment. A freeze does not extend entry, settlement,
+   oracle or claim deadlines.
+3. Post a notice on the site and repository describing the pause
+   or freeze, the affected lane, and the on-chain expiry, without
+   disclosing exploit details. Read-only state remains available
+   for users to verify balances and expiry.
+4. Reproduce against the local test suite, fix, add a regression
+   test, and redeploy a new contract. The contracts are not
+   upgradeable; there is no proxy and no admin path to change
+   deployed logic or move player funds to a fixed contract. A
+   freeze buys investigation time only and does not promise
+   recovery if the bug is permanent.
+5. Migrate by pointing the site configuration at the new contract
+   and keeping the old contract readable. Claims and refunds on
+   the old contract still depend on its own logic and on any lane
+   freeze expiring or being lifted by the owner.
 
 ## Account and infrastructure hardening
 
