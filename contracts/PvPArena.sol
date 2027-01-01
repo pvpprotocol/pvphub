@@ -463,12 +463,14 @@ contract PvPArena is IReportReceiver {
         require(config.sportsWorkflowName != bytes10(0), "ZERO_WORKFLOW_NAME");
         require(config.totalExposureCap >= config.maxEntryStake * 2, "INVALID_TOTAL_CAP");
         require(config.guardian != address(0), "ZERO_GUARDIAN");
-        // Role separation is enforced, not just documented: no key
-        // may hold two of owner, treasury, publisher, guardian,
-        // sports forwarder and sports workflow owner, so one leaked
-        // key cannot both publish a question and decide its result,
-        // or pause and unpause. The pairwise check runs in
-        // _requireConfigAddresses below.
+        // Role separation is enforced, not just documented. The
+        // owner may also be the treasury, so protocol fees can go
+        // to the founder wallet. Every other role pair must differ:
+        // publisher, guardian, sports forwarder and sports workflow
+        // owner may not overlap each other or the owner/treasury
+        // wallet, so one leaked key cannot both publish a question
+        // and decide its result, or pause and unpause. The pairwise
+        // check runs in _requireConfigAddresses below.
         // No role may be this contract, the stake token or a feed,
         // and the token and feeds may not be this contract or each
         // other: a payout share sent to any of those would be
@@ -525,11 +527,11 @@ contract PvPArena is IReportReceiver {
         }
     }
 
-    /// @dev Constructor check: every role address (owner, publisher,
-    ///      treasury, guardian, sports forwarder and workflow
-    ///      owner) must differ from this contract, the stake token
-    ///      and every feed, and the stake token must differ from
-    ///      this contract and every feed.
+    /// @dev Constructor check: owner and treasury may be the same
+    ///      wallet; every other role pair must differ. Every role
+    ///      address must also differ from this contract, the stake
+    ///      token and every feed, and the stake token must differ
+    ///      from this contract and every feed.
     function _requireConfigAddresses(DeploymentConfig memory config) internal view {
         address[6] memory roles = [
             config.owner, config.questionCreator, config.treasury,
@@ -561,6 +563,9 @@ contract PvPArena is IReportReceiver {
             require(roles[j] != address(this), "INVALID_ADDRESS");
             require(roles[j] != config.stakeToken, "ROLES_MUST_DIFFER");
             for (uint256 k = j + 1; k < roles.length; k++) {
+                // The only permitted overlap is owner (index 0)
+                // with treasury (index 2).
+                if (j == 0 && k == 2) continue;
                 require(roles[j] != roles[k], "ROLES_MUST_DIFFER");
             }
         }
@@ -578,13 +583,25 @@ contract PvPArena is IReportReceiver {
             account == sportsWorkflowOwner;
     }
 
-    /// @dev Shared role separation for every admin rotation: the
-    ///      account must hold no other role and must not be this
-    ///      contract, the stake token or a feed. One shared check
-    ///      keeps every setter, and acceptance of ownership, on
-    ///      exactly the same rule.
+    /// @dev Shared role separation for admin rotations. Guardian
+    ///      and publisher accounts must hold no other role. Owner
+    ///      and treasury rotations pass the one address they may
+    ///      equal (treasury for a new owner, owner for a new
+    ///      treasury); address(0) means no overlap is permitted.
+    ///      Every account must also differ from this contract, the
+    ///      stake token, every feed, the forwarder and the workflow
+    ///      owner.
     function _requireSeparated(address account) internal view {
-        require(account != owner && account != treasury && account != guardian &&
+        _requireSeparatedExcept(account, address(0));
+    }
+
+    function _requireSeparatedExcept(
+        address account,
+        address allowedOverlap
+    ) internal view {
+        require((account != owner || account == allowedOverlap) &&
+            (account != treasury || account == allowedOverlap) &&
+            account != guardian &&
             account != sportsForwarder && account != sportsWorkflowOwner &&
             !questionCreators[account],
             "ROLES_MUST_DIFFER");
@@ -1541,9 +1558,13 @@ contract PvPArena is IReportReceiver {
         totalExposureCap = newCap;
     }
 
+    /// @notice Replace the treasury. It may be the owner wallet,
+    ///         but never the guardian, a publisher, the forwarder
+    ///         or the workflow owner.
     function setTreasury(address newTreasury) external onlyOwner {
         require(newTreasury != address(0) && newTreasury != address(this), "INVALID_TREASURY");
-        _requireSeparated(newTreasury);
+        require(newTreasury != treasury, "ROLES_MUST_DIFFER");
+        _requireSeparatedExcept(newTreasury, owner);
         emit TreasuryUpdated(treasury, newTreasury);
         treasury = newTreasury;
     }
@@ -1552,7 +1573,9 @@ contract PvPArena is IReportReceiver {
     ///         so a typo can never brick admin access.
     function transferOwnership(address newOwner) external onlyOwner {
         require(newOwner != address(0), "ZERO_OWNER");
-        _requireSeparated(newOwner);
+        require(newOwner != owner, "ROLES_MUST_DIFFER");
+        // The pending owner may already be the treasury.
+        _requireSeparatedExcept(newOwner, treasury);
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
     }
@@ -1561,7 +1584,9 @@ contract PvPArena is IReportReceiver {
         require(msg.sender == pendingOwner, "NOT_PENDING_OWNER");
         // Re-check separation at acceptance: roles may have been
         // rotated onto the pending owner after the transfer started.
-        _requireSeparated(pendingOwner);
+        // Becoming treasury is permitted; any other overlap blocks.
+        require(pendingOwner != owner, "ROLES_MUST_DIFFER");
+        _requireSeparatedExcept(pendingOwner, treasury);
         emit OwnershipTransferred(owner, pendingOwner);
         owner = pendingOwner;
         pendingOwner = address(0);

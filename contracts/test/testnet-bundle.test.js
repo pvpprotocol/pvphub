@@ -56,9 +56,22 @@ test("mainnet chain id is refused", () => {
   assert.ok(validateConfig(config, NOW).some((e) => e.includes("46630")));
 });
 
-test("shared role wallets are refused", () => {
+test("owner may also be treasury", () => {
   const config = validConfig();
   config.treasury = config.owner;
+  assert.deepEqual(validateConfig(config, NOW), []);
+});
+
+test("other shared role wallets are refused", () => {
+  for (const field of ["guardian", "publisher", "sportsWorkflowOwner"]) {
+    const config = validConfig();
+    config.treasury = config.owner;
+    config[field] = config.owner;
+    assert.ok(validateConfig(config, NOW)
+      .some((e) => e.includes("roles must be separate")), field);
+  }
+  const config = validConfig();
+  config.publisher = config.guardian;
   assert.ok(validateConfig(config, NOW)
     .some((e) => e.includes("roles must be separate")));
 });
@@ -95,6 +108,10 @@ test("local dry run deploys the paused bundle and verifies it", async () => {
   assert.equal(result.caps.jackpotTotalExposureCap, "unlimited");
   assert.equal(result.caps.arenaTotalExposureCapBaseUnits, MAX_UINT256);
   assert.equal(result.caps.jackpotTotalExposureCapBaseUnits, MAX_UINT256);
+  assert.equal(result.roles.owner, result.roles.treasury);
+  assert.notEqual(result.roles.guardian.toLowerCase(), result.roles.owner.toLowerCase());
+  assert.notEqual(result.roles.publisher.toLowerCase(), result.roles.owner.toLowerCase());
+  assert.notEqual(result.roles.sportsWorkflowOwner.toLowerCase(), result.roles.owner.toLowerCase());
   const addresses = Object.values(result.contracts);
   assert.equal(addresses.length, 4);
   assert.equal(new Set(addresses.map((a) => a.toLowerCase())).size, 4);

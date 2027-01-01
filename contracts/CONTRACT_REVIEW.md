@@ -158,7 +158,7 @@ README and the whitepaper for the current state.
 - [ ] Settlement: winner 90%, runner-up 3%, referrer 5%, treasury 2% (and 7% without referral); all four withdraw
 - [ ] Tie = full refund; no result after 6 hours = emergency refund; settlement after grace rejected; wrong or stale oracle round rejected; owner cannot set a crypto winner or a sports result (no such functions)
 - [ ] Sports oracle: report from any caller other than the forwarder rejected; wrong workflow id, name or owner rejected; wrong fixture reference hash rejected; second report for a question rejected; report before settlement time and after the 6-hour grace rejected
-- [ ] Two-step ownership transfer; treasury changes; zero address and zero workflow identity rejected at deployment
+- [ ] Two-step ownership transfer; treasury changes; owner may equal treasury, while guardian, publisher, forwarder and workflow owner overlaps are rejected; zero address and zero workflow identity rejected at deployment
 - [ ] Lobby built from events only in a second browser
 
 ## What is needed before the Robinhood Chain Testnet deployment

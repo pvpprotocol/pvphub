@@ -41,6 +41,12 @@ the first mainnet release is tagged.
   perpetual mark price source first, with exact-boundary fallback
   sources and on-chain recording. The source is named in the
   whitepaper trust model.
+- Owner and treasury may be the same founder wallet in the arena
+  and jackpot, including the testnet bundle configuration. Guardian,
+  publisher, sports forwarder and sports workflow owner remain
+  separate from each other and from the owner/treasury wallet. The
+  mainnet gate still requires a separate treasury from the owner
+  multisig. Contracts are not redeployed by this change.
 - Security audit hardening: complete role separation including the
   sports workflow owner, constructor contract and decimals checks,
   malformed token return fallback to claimable balances, queue

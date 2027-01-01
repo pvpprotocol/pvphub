@@ -75,9 +75,11 @@ Confirm in code, not only in documentation, who can do what:
   permissionless settlement triggers, expiry and emergency refunds,
   claim distribution, and withdrawal of own credited balance only.
 
-Owner, treasury, guardian, publisher, and sports forwarder must be
-different addresses, enforced in the constructors and in every admin
-update. Both contracts start paused, cap the highest playable tier,
+Owner and treasury may be the same wallet. Guardian, publisher,
+sports forwarder and sports workflow owner must differ from each
+other and from the owner/treasury wallet, enforced in the
+constructors and in every admin update. Verify the mainnet gate
+still requires a separate treasury from the owner multisig. Both contracts start paused, cap the highest playable tier,
 and cap total escrow. Verify each claim and look for bypasses,
 including through role updates after deployment.
 

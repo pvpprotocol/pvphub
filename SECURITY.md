@@ -60,9 +60,13 @@ Out of scope:
   withdraw path.
 - Both contracts start paused, cap the highest playable tier and
   cap total escrow held. A guardian address can pause but cannot
-  unpause or change settings. Owner, treasury, guardian, publisher
-  and sports forwarder must be different addresses, enforced in
-  the constructors and in every admin update.
+  unpause or change settings. Owner and treasury may be the same
+  founder wallet so protocol fees go to that wallet. Guardian,
+  publisher, sports forwarder and sports workflow owner must
+  differ from each other and from the owner/treasury wallet,
+  enforced in the constructors and in every admin update. The
+  mainnet launch gate still requires a separate treasury from the
+  owner multisig.
 - Entry closes at candle open or kickoff, enforced by the contract.
 
 ## Launch gates

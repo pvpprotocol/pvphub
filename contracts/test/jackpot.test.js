@@ -374,8 +374,12 @@ test("soft launch caps, guardian pause, rotation and withdraw limits", async () 
   assert.equal((await jackpot.totalObligations()).toNumber(), 0);
   await jackpot.setPaused(false);
 
-  // Owner and treasury are replaceable, with role separation.
+  // Owner and treasury are replaceable. Treasury may be the owner
+  // wallet; guardian separation still applies.
+  await jackpot.setTreasury(await owner.getAddress());
+  assert.equal(await jackpot.treasury(), await owner.getAddress());
   await assert.rejects(jackpot.setTreasury(await owner.getAddress()));
+  await jackpot.setTreasury(await treasury.getAddress());
   await assert.rejects(jackpot.setTreasury(jackpot.address));
   await assert.rejects(jackpot.setTreasury(token.address));
   await assert.rejects(jackpot.setTreasury(feeds[0].address));
@@ -385,14 +389,13 @@ test("soft launch caps, guardian pause, rotation and withdraw limits", async () 
   await jackpot.transferOwnership(await carol.getAddress());
   assert.equal(await jackpot.owner(), await owner.getAddress());
   await assert.rejects(jackpot.connect(bob).acceptOwnership());
-  // Separation is re-checked at acceptance: rotating the treasury
-  // onto the pending owner after the transfer started blocks it
-  // until the overlap is removed.
+  // Separation is re-checked at acceptance. Rotating treasury
+  // onto the pending owner is permitted, so acceptance makes the
+  // new owner and treasury the same wallet.
   await jackpot.setTreasury(await carol.getAddress());
-  await assert.rejects(jackpot.connect(carol).acceptOwnership());
-  await jackpot.setTreasury(aliceAddr);
   await jackpot.connect(carol).acceptOwnership();
   assert.equal(await jackpot.owner(), await carol.getAddress());
+  assert.equal(await jackpot.treasury(), await carol.getAddress());
 });
 
 test("constructor rejects self, token and feed role addresses", async () => {
@@ -405,6 +408,12 @@ test("constructor rejects self, token and feed role addresses", async () => {
     firstDay, USD(1000), USD(10000),
   ];
   const withArg = (index, value) => args.map((arg, i) => (i === index ? value : arg));
+  // Owner may also be treasury; guardian must still differ.
+  const ownerTreasuryJackpot = await factory.deploy(
+    ...withArg(1, await owner.getAddress()));
+  assert.equal(await ownerTreasuryJackpot.owner(), await owner.getAddress());
+  assert.equal(await ownerTreasuryJackpot.treasury(), await owner.getAddress());
+  await assert.rejects(factory.deploy(...withArg(2, await owner.getAddress())));
   await assert.rejects(factory.deploy(...withArg(1, token.address)));
   await assert.rejects(factory.deploy(...withArg(1, feedAddrs[0])));
   await assert.rejects(factory.deploy(...withArg(0, feedAddrs[1])));
