@@ -6,9 +6,8 @@
     "HYPE": "0xC6915D60E86368fC57A5De9C1De46b8B73135D78",
     "SOL": "0x42FAA4f6Be9bAE95eD23600f0D362750586309dd"
   },
-  "arenaTotalExposureCapUsd": "unlimited",
   "chainId": 46630,
-  "guardian": "0xd24F9AE9D4Fcf279068E04ff024dEa54016a0A87",
+  "guardian": "0x0000000000000000000000000000000000000003",
   "jackpotFeeds": [
     "0xa97D464a9CdE8D0360DBe2527E3d1Bbc56212FF1",
     "0xAD9A560cf37eE6d952D5C5bb884ddec918dB4a32",
@@ -20,14 +19,13 @@
   ],
   "jackpotFirstDayStart": 1798848000,
   "jackpotMaxTicketTierUsd": 1000,
-  "jackpotTotalExposureCapUsd": "unlimited",
   "maxEntryStakeUsd": 1000,
   "owner": "0x7981683b79Fe3D1Ef7886F4737Eb8e7fdF490754",
   "publisher": "0xeCdC165ed45278beC36Bdc647d691186019654F7",
   "rpcUrl": "https://rpc.testnet.chain.robinhood.com",
   "sportsWorkflowId": "0x1111111111111111111111111111111111111111111111111111111111111111",
   "sportsWorkflowName": "0x00000000707670687562",
-  "sportsWorkflowOwner": "0x331c1BdB5F139224d0468047520e3c6655F202CC",
+  "sportsWorkflowOwner": "0x0000000000000000000000000000000000000005",
   "stakeToken": "0x7E955252E15c84f5768B83c41a71F9eba181802F",
-  "treasury": "0x7981683b79Fe3D1Ef7886F4737Eb8e7fdF490754"
+  "treasury": "0x0000000000000000000000000000000000000002"
 }

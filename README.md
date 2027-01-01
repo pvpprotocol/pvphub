@@ -83,12 +83,14 @@ on-chain pool for every daily candle, in a contract separate from the
 duel contract.
 
 Tickets are generic per tier and live in the wallet on-chain ticket
-box, with no expiry; unused tickets can be refunded in full at any
-time. Submitting a prediction spends one ticket, predicts the close
-price in whole dollars only, and closes at 18:00 UTC on the candle
-day. Each wallet may submit at most two predictions per symbol per
-tier per day. A ticket wins only on an exact match with the close
-price rounded to the nearest whole dollar. Winners split 90% of the
+box, with no expiry; unused tickets can be refunded in full, except
+while the jackpot unused-ticket refund lane is emergency frozen
+(see Security below). Submitting a prediction spends one ticket,
+predicts the close price in whole dollars only, and closes at
+18:00 UTC on the candle day. Each wallet may submit at most two
+predictions per symbol per tier per day. A ticket wins only on an
+exact match with the close price rounded to the nearest whole
+dollar. Winners split 90% of the
 pool equally and the treasury receives 10%. The pool is calculated
 from submitted predictions only, never from tickets waiting unused in
 the box. Once a prediction is submitted, its money enters the pool
@@ -179,6 +181,29 @@ this repository. Verify oracle feed addresses against the official oracle
 directory on deployment day and pass them to the constructor; they can
 never be changed afterwards. This code has not received a professional
 audit. See [SECURITY.md](SECURITY.md) for reporting.
+
+Emergency controls in the contracts in this repository have two
+levels, and apply to a deployment only when its verified source
+includes them. Level 1 is an intake pause: the guardian or owner can
+stop new questions, duel entry, ticket purchases and prediction
+submission, and only the owner can unpause. Level 1 alone does not
+block exits. Level 2 is a scoped lane freeze that can temporarily
+freeze exits in one lane at a time: arena refunds and cancel, claims
+and withdrawals, or settlement and oracle; jackpot unused-ticket
+refunds, settlement and rollover, or claims and withdrawals. A
+guardian freeze lasts at most 2 hours, the guardian cannot extend
+or lift it, and a 24-hour guardian cooldown applies to that lane
+after a guardian hold ends. The owner can freeze, unfreeze and
+extend in steps of at most 24 hours, never past 10 days from the
+first freeze of that incident on that lane, and the lane reopens
+automatically at expiry. The cap is per incident and lane, not a
+lifetime cap, so players trust the owner multisig not to abuse or
+repeat freezes. A freeze cannot target one user, change a recorded
+recipient or amount, or sweep the stake token, and read-only access
+stays open. A freeze buys investigation time only: the contracts
+are not upgradeable, it cannot repair a permanent bug, and recovery
+is not promised if a bug is permanent. Full rules are in
+[WHITEPAPER.md](WHITEPAPER.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 

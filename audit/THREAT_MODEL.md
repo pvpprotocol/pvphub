@@ -81,9 +81,14 @@ Arena:
 7. First claim distributes every share once. Double claim, double
    refund, non-player claim, and wrong-duel claim revert with no
    balance change.
-8. Pause blocks new questions and entry, never cancel, refund,
-   settlement, claim, or withdraw. Caps bind new entry and total
-   escrow.
+8. Level 1 intake pause blocks new questions and entry and alone
+   never blocks cancel, refund, settlement, claim, or withdraw.
+   Level 2 lane freezes block only their own lane: guardian at
+   most 2 hours with a 24 hour per-lane cooldown, owner extension
+   in steps of at most 24 hours to 10 days from the incident
+   start, automatic reopening at expiry, no per-user freeze, no
+   recipient or amount change. The tier cap binds new entry;
+   there is no total escrow cap.
 9. Owner cannot rescue the stake token, move escrow, set a winner,
    or swap a feed, forwarder, or workflow identity after deployment.
 
@@ -91,7 +96,8 @@ Jackpot:
 
 1. Ticket value is conserved across purchase, prediction, refund,
    claim, carry, and rollover. Unused generic tickets refund in
-   full at any time and never expire.
+   full and never expire, except while the refund lane is
+   emergency frozen.
 2. Each symbol, tier, and day is a separate pool. Tiers never mix.
    Pool size counts submitted predictions only, never unused
    tickets in the box.

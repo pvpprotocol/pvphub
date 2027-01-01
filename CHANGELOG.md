@@ -8,6 +8,24 @@ the first mainnet release is tagged.
 
 ### Security
 
+- Emergency controls are now two levels in the arena and jackpot
+  contracts. Level 1 is an intake pause by the guardian or owner,
+  with owner-only unpause. Level 2 is a scoped lane freeze that can
+  temporarily freeze exits: arena refunds and cancel, claims and
+  withdrawals, or settlement and oracle; jackpot unused-ticket
+  refunds, settlement and rollover, or claims and withdrawals. A
+  guardian freeze lasts at most 2 hours with no guardian extend or
+  unfreeze and a 24-hour guardian cooldown per lane after a hold.
+  The owner can freeze, unfreeze and extend in steps of at most
+  24 hours, never past 10 days from the first freeze of that
+  incident on that lane, with automatic reopening at expiry. The
+  cap is per incident and lane, not a lifetime cap. There is no
+  per-user freeze, no recipient or amount change and no admin
+  sweep of the stake token, and read-only access stays open. Docs
+  no longer claim a pause can never lock funds, and now disclose
+  that a freeze buys investigation time only, cannot repair a
+  permanent bug in a non-upgradeable contract, and does not promise
+  recovery if a bug is permanent.
 - CI no longer runs a job for code that left the public repository,
   actions are pinned to full commit SHAs with a read-only token and
   no persisted checkout credentials, contract dependencies install
@@ -41,12 +59,6 @@ the first mainnet release is tagged.
   perpetual mark price source first, with exact-boundary fallback
   sources and on-chain recording. The source is named in the
   whitepaper trust model.
-- Owner and treasury may be the same founder wallet in the arena
-  and jackpot, including the testnet bundle configuration. Guardian,
-  publisher, sports forwarder and sports workflow owner remain
-  separate from each other and from the owner/treasury wallet. The
-  mainnet gate still requires a separate treasury from the owner
-  multisig. Contracts are not redeployed by this change.
 - Security audit hardening: complete role separation including the
   sports workflow owner, constructor contract and decimals checks,
   malformed token return fallback to claimable balances, queue

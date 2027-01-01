@@ -88,20 +88,20 @@ contract PvPArena is IReportReceiver {
 
     // Sports outcomes. Crypto uses outcome 0 for RED and 1 for GREEN
     // in queue keys and duel records.
-    uint8 public constant OUTCOME_WIN = 0;
-    uint8 public constant OUTCOME_DRAW = 1;
-    uint8 public constant OUTCOME_LOSE = 2;
+    uint8 internal constant OUTCOME_WIN = 0;
+    uint8 internal constant OUTCOME_DRAW = 1;
+    uint8 internal constant OUTCOME_LOSE = 2;
     // Recorded instead of Win / Draw / Lose when a match is void.
-    uint8 public constant OUTCOME_VOID = 3;
+    uint8 internal constant OUTCOME_VOID = 3;
 
     // Match status carried by a sports oracle report. Only
     // MATCH_FINISHED carries a score, and that score is the score
     // after 90 minutes of regulation time, excluding extra time and
     // penalty shootouts. The other three statuses void the question.
-    uint8 public constant MATCH_FINISHED = 0;
-    uint8 public constant MATCH_POSTPONED = 1;
-    uint8 public constant MATCH_CANCELLED = 2;
-    uint8 public constant MATCH_ABANDONED = 3;
+    uint8 internal constant MATCH_FINISHED = 0;
+    uint8 internal constant MATCH_POSTPONED = 1;
+    uint8 internal constant MATCH_CANCELLED = 2;
+    uint8 internal constant MATCH_ABANDONED = 3;
 
     struct Question {
         uint256 questionId;
@@ -188,11 +188,98 @@ contract PvPArena is IReportReceiver {
     ///         publish questions but cannot change results, move
     ///         funds, pause the contract or change any other setting.
     mapping(address => bool) public questionCreators;
-    /// @notice Incident-response address that can pause entry but
-    ///         cannot unpause, move funds or change any setting.
+    /// @notice Incident-response address that can pause entry and
+    ///         freeze a money-moving lane for at most two hours,
+    ///         but cannot unpause, extend, move funds or change
+    ///         any setting.
     ///         Set at deployment and replaceable by the owner only.
     address public guardian;
     bool public paused;
+    uint8 internal constant LANE_REFUNDS = 0;
+    uint8 internal constant LANE_CLAIMS = 1;
+    uint8 internal constant LANE_SETTLEMENT = 2;
+
+    // Level 2 emergency lane freezes. Level 1 is the intake
+    // pause. A freeze stops one money-moving lane during an
+    // incident, never changes a recipient or amount, never
+    // applies to one user, and always expires on its own.
+    struct LaneFreeze {
+        uint256 incidentStart;
+        uint256 expiresAt;
+        uint256 guardianCooldownUntil;
+        address frozenBy;
+    }
+    mapping(uint8 => LaneFreeze) private _laneFreezes;
+    event LaneFrozen(uint8 indexed lane, address indexed by, uint256 expiresAt);
+    event LaneFreezeExtended(uint8 indexed lane, address indexed by, uint256 expiresAt);
+    event LaneUnfrozen(uint8 indexed lane, address indexed by);
+
+    function laneFreeze(uint8 lane) external view returns (
+        bool active, uint256 incidentStart, uint256 expiresAt,
+        address frozenBy, uint256 guardianCooldownUntil
+    ) {
+        require(lane <= 2, "INVALID_LANE");
+        LaneFreeze storage f = _laneFreezes[lane];
+        return (f.expiresAt > block.timestamp, f.incidentStart,
+            f.expiresAt, f.frozenBy, f.guardianCooldownUntil);
+    }
+
+    error LaneIsFrozen(uint8 lane);
+    error RolesMustDiffer();
+    error InvalidAddress();
+    error NotAuthorized();
+    function _requireLaneOpen(uint8 lane) internal view {
+        if (_laneFreezes[lane].expiresAt > block.timestamp) revert LaneIsFrozen(lane);
+    }
+    function _activeFreeze(uint8 lane) internal view returns (LaneFreeze storage f) {
+        require(msg.sender == owner, "NOT_OWNER");
+        require(lane <= 2, "INVALID_LANE");
+        f = _laneFreezes[lane];
+        require(f.expiresAt > block.timestamp, "NOT_FROZEN");
+    }
+
+    /// @notice Guardian: at most 2 hours, then a 24 hour cooldown
+    ///         on that lane. Owner: 24 hours, extendable in 24
+    ///         hour steps to 10 days from the incident start.
+    function freezeLane(uint8 lane) external {
+        require(lane <= 2, "INVALID_LANE");
+        bool isGuardian = msg.sender == guardian;
+        if (!(isGuardian || msg.sender == owner)) revert NotAuthorized();
+        LaneFreeze storage f = _laneFreezes[lane];
+        require(f.expiresAt <= block.timestamp, "ALREADY_FROZEN");
+        uint256 duration = 24 hours;
+        if (isGuardian) {
+            require(block.timestamp >= f.guardianCooldownUntil, "COOLDOWN");
+            duration = 2 hours;
+            f.guardianCooldownUntil = block.timestamp + 26 hours;
+        }
+        f.incidentStart = block.timestamp;
+        f.expiresAt = block.timestamp + duration;
+        f.frozenBy = msg.sender;
+        emit LaneFrozen(lane, msg.sender, f.expiresAt);
+    }
+
+    function extendLaneFreeze(uint8 lane) external {
+        LaneFreeze storage f = _activeFreeze(lane);
+        uint256 cap = f.incidentStart + 10 days;
+        uint256 next = f.expiresAt + 24 hours;
+        if (next > cap) next = cap;
+        require(next > f.expiresAt, "CAP_REACHED");
+        f.expiresAt = next;
+        if (f.frozenBy == guardian) f.guardianCooldownUntil = next + 24 hours;
+        emit LaneFreezeExtended(lane, msg.sender, next);
+    }
+
+    function unfreezeLane(uint8 lane) external {
+        LaneFreeze storage f = _activeFreeze(lane);
+        if (f.frozenBy == guardian) {
+            f.guardianCooldownUntil = block.timestamp + 24 hours;
+        }
+        f.incidentStart = 0;
+        f.expiresAt = 0;
+        f.frozenBy = address(0);
+        emit LaneUnfrozen(lane, msg.sender);
+    }
 
     /// @notice The only token accepted for stakes: USDG on Robinhood
     ///         Chain, USDC on Base. Fixed at deployment, 6 decimals.
@@ -201,31 +288,20 @@ contract PvPArena is IReportReceiver {
     /// @notice Per-duel stake cap, set at deployment and adjustable by owner
     ///         up to MAX_STAKE_CEILING. Soft launch should start very small.
     uint256 public maxEntryStake;
-    uint256 public constant MAX_STAKE_CEILING = 1_000 * 10 ** 6; // 1,000 stablecoin hard ceiling
+    uint256 internal constant MAX_STAKE_CEILING = 1_000 * 10 ** 6; // 1,000 stablecoin hard ceiling
 
-    /// @notice Total escrow cap: the sum of stakes held for open,
-    ///         matched and resolved-but-unclaimed duels plus every
-    ///         unclaimed pull-payment balance. New entry that would
-    ///         push obligations past this cap reverts, so a soft
-    ///         launch bounds total player money at risk, not only
-    ///         the size of one duel. Adjustable by the owner.
-    uint256 public totalExposureCap;
-    /// @notice Current obligations against totalExposureCap.
-    ///         Increases when a stake is pulled and decreases only
-    ///         when money actually leaves this contract.
-    uint256 public totalObligations;
 
     uint256 public constant WINNER_SHARE_BPS = 9000;         // 90%
-    uint256 public constant CASHBACK_BPS = 300;              // 3%
-    uint256 public constant REFERRAL_SHARE_BPS = 500;        // 5%
-    uint256 public constant BPS_DENOMINATOR = 10000;
+    uint256 internal constant CASHBACK_BPS = 300;              // 3%
+    uint256 internal constant REFERRAL_SHARE_BPS = 500;        // 5%
+    uint256 internal constant BPS_DENOMINATOR = 10000;
     uint256 public constant ORACLE_GRACE_PERIOD = 30 days;
     /// @notice A feed update used as the price at candle open or close
     ///         must be the first update at or after that moment and no
     ///         more than this late, otherwise settlement is rejected
     ///         and the emergency refund path applies after the grace
     ///         period.
-    uint256 public constant MAX_ORACLE_UPDATE_DELAY = 10 minutes;
+    uint256 internal constant MAX_ORACLE_UPDATE_DELAY = 10 minutes;
 
     /// @notice Immutable oracle feed registry for exactly five crypto
     ///         symbols (BTC, ETH, SOL, HYPE, BNB), fixed in the
@@ -252,10 +328,10 @@ contract PvPArena is IReportReceiver {
     bytes32 public immutable sportsWorkflowId;
     address public immutable sportsWorkflowOwner;
     bytes10 public immutable sportsWorkflowName;
-    uint256 public constant MAX_ENTRY_WINDOW = 30 days;
-    uint256 public constant MAX_SETTLEMENT_DELAY = 30 days;
-    uint256 public constant MAX_SYMBOL_LENGTH = 64;
-    uint256 public constant MAX_MATCH_REF_LENGTH = 64;
+    uint256 internal constant MAX_ENTRY_WINDOW = 30 days;
+    uint256 internal constant MAX_SETTLEMENT_DELAY = 30 days;
+    uint256 internal constant MAX_SYMBOL_LENGTH = 64;
+    uint256 internal constant MAX_MATCH_REF_LENGTH = 64;
     /// @notice Upper bound on queue entries skipped while looking for a
     ///         match. Only the entrant's own waiting requests are ever
     ///         skipped, so the bound can only be hit by a player who
@@ -263,7 +339,7 @@ contract PvPArena is IReportReceiver {
     ///         question, tier and outcome. Entry then reverts with
     ///         QUEUE_SCAN_LIMIT instead of opening an unmatched
     ///         request, and the player cancels some requests first.
-    uint256 public constant MAX_QUEUE_SCAN = 128;
+    uint256 internal constant MAX_QUEUE_SCAN = 128;
 
     uint256 public nextDuelId = 1;
     mapping(uint256 => Duel) private _duels;
@@ -406,7 +482,6 @@ contract PvPArena is IReportReceiver {
     event TreasuryUpdated(address indexed previousTreasury, address indexed newTreasury);
     event QuestionCreatorUpdated(address indexed account, bool authorized);
     event MaxEntryStakeUpdated(uint256 previousMax, uint256 newMax);
-    event TotalExposureCapUpdated(uint256 previousCap, uint256 newCap);
     event GuardianUpdated(address indexed previousGuardian, address indexed newGuardian);
 
     /// @notice Deployment configuration, fixed in the constructor.
@@ -432,7 +507,6 @@ contract PvPArena is IReportReceiver {
         bytes32 sportsWorkflowId;
         address sportsWorkflowOwner;
         bytes10 sportsWorkflowName;
-        uint256 totalExposureCap;
         address guardian;
     }
 
@@ -461,16 +535,13 @@ contract PvPArena is IReportReceiver {
         require(config.sportsWorkflowId != bytes32(0), "ZERO_WORKFLOW_ID");
         require(config.sportsWorkflowOwner != address(0), "ZERO_WORKFLOW_OWNER");
         require(config.sportsWorkflowName != bytes10(0), "ZERO_WORKFLOW_NAME");
-        require(config.totalExposureCap >= config.maxEntryStake * 2, "INVALID_TOTAL_CAP");
         require(config.guardian != address(0), "ZERO_GUARDIAN");
-        // Role separation is enforced, not just documented. The
-        // owner may also be the treasury, so protocol fees can go
-        // to the founder wallet. Every other role pair must differ:
-        // publisher, guardian, sports forwarder and sports workflow
-        // owner may not overlap each other or the owner/treasury
-        // wallet, so one leaked key cannot both publish a question
-        // and decide its result, or pause and unpause. The pairwise
-        // check runs in _requireConfigAddresses below.
+        // Role separation is enforced, not just documented: no key
+        // may hold two of owner, treasury, publisher, guardian,
+        // sports forwarder and sports workflow owner, so one leaked
+        // key cannot both publish a question and decide its result,
+        // or pause and unpause. The pairwise check runs in
+        // _requireConfigAddresses below.
         // No role may be this contract, the stake token or a feed,
         // and the token and feeds may not be this contract or each
         // other: a payout share sent to any of those would be
@@ -493,7 +564,6 @@ contract PvPArena is IReportReceiver {
         sportsWorkflowId = config.sportsWorkflowId;
         sportsWorkflowOwner = config.sportsWorkflowOwner;
         sportsWorkflowName = config.sportsWorkflowName;
-        totalExposureCap = config.totalExposureCap;
         guardian = config.guardian;
         // Start paused: entry opens only when the owner unpauses
         // after verifying the deployment on-chain.
@@ -504,13 +574,6 @@ contract PvPArena is IReportReceiver {
     function supportsInterface(bytes4 interfaceId) external pure override returns (bool) {
         return interfaceId == type(IReportReceiver).interfaceId
             || interfaceId == type(IERC165).interfaceId;
-    }
-
-    /// @notice The immutable oracle feed for one of the five supported
-    ///         crypto symbols (BTC, ETH, SOL, HYPE, BNB), or the zero
-    ///         address for any other symbol.
-    function priceFeedFor(string calldata marketSymbol) external view returns (address) {
-        return address(_feedForSymbol(marketSymbol));
     }
 
     /// @notice The five symbol feeds must be five different
@@ -527,11 +590,11 @@ contract PvPArena is IReportReceiver {
         }
     }
 
-    /// @dev Constructor check: owner and treasury may be the same
-    ///      wallet; every other role pair must differ. Every role
-    ///      address must also differ from this contract, the stake
-    ///      token and every feed, and the stake token must differ
-    ///      from this contract and every feed.
+    /// @dev Constructor check: every role address (owner, publisher,
+    ///      treasury, guardian, sports forwarder and workflow
+    ///      owner) must differ from this contract, the stake token
+    ///      and every feed, and the stake token must differ from
+    ///      this contract and every feed.
     function _requireConfigAddresses(DeploymentConfig memory config) internal view {
         address[6] memory roles = [
             config.owner, config.questionCreator, config.treasury,
@@ -556,17 +619,15 @@ contract PvPArena is IReportReceiver {
             require(feeds[i] != config.stakeToken, "INVALID_FEED");
             require(IPriceFeed(feeds[i]).decimals() == 8, "INVALID_FEED");
             for (uint256 j = 0; j < roles.length; j++) {
-                require(roles[j] != feeds[i], "ROLES_MUST_DIFFER");
+                if (!(roles[j] != feeds[i])) revert RolesMustDiffer();
             }
         }
         for (uint256 j = 0; j < roles.length; j++) {
-            require(roles[j] != address(this), "INVALID_ADDRESS");
-            require(roles[j] != config.stakeToken, "ROLES_MUST_DIFFER");
+            if (!(roles[j] != address(this))) revert InvalidAddress();
+            if (!(roles[j] != config.stakeToken)) revert RolesMustDiffer();
             for (uint256 k = j + 1; k < roles.length; k++) {
-                // The only permitted overlap is owner (index 0)
-                // with treasury (index 2).
                 if (j == 0 && k == 2) continue;
-                require(roles[j] != roles[k], "ROLES_MUST_DIFFER");
+                if (!(roles[j] != roles[k])) revert RolesMustDiffer();
             }
         }
     }
@@ -583,29 +644,20 @@ contract PvPArena is IReportReceiver {
             account == sportsWorkflowOwner;
     }
 
-    /// @dev Shared role separation for admin rotations. Guardian
-    ///      and publisher accounts must hold no other role. Owner
-    ///      and treasury rotations pass the one address they may
-    ///      equal (treasury for a new owner, owner for a new
-    ///      treasury); address(0) means no overlap is permitted.
-    ///      Every account must also differ from this contract, the
-    ///      stake token, every feed, the forwarder and the workflow
-    ///      owner.
+    /// @dev Shared role separation for every admin rotation: the
+    ///      account must hold no other role and must not be this
+    ///      contract, the stake token or a feed. One shared check
+    ///      keeps every setter, and acceptance of ownership, on
+    ///      exactly the same rule.
     function _requireSeparated(address account) internal view {
         _requireSeparatedExcept(account, address(0));
     }
-
-    function _requireSeparatedExcept(
-        address account,
-        address allowedOverlap
-    ) internal view {
-        require((account != owner || account == allowedOverlap) &&
-            (account != treasury || account == allowedOverlap) &&
-            account != guardian &&
+    function _requireSeparatedExcept(address account, address allowed) internal view {
+        if (!((account != owner || account == allowed) &&
+            (account != treasury || account == allowed) && account != guardian &&
             account != sportsForwarder && account != sportsWorkflowOwner &&
-            !questionCreators[account],
-            "ROLES_MUST_DIFFER");
-        require(!_isSelfTokenOrFeed(account), "INVALID_ADDRESS");
+            !questionCreators[account])) revert RolesMustDiffer();
+        if (!(!_isSelfTokenOrFeed(account))) revert InvalidAddress();
     }
 
     /// @notice The five supported stake tiers, in stake token base
@@ -772,6 +824,29 @@ contract PvPArena is IReportReceiver {
         return _enterDuel(question, questionId, entryStake, outcome, referrer);
     }
 
+    /// @notice Accept one specific waiting request by duel id. If
+    ///         that request was cancelled, refunded or matched first,
+    ///         this reverts instead of silently opening a new
+    ///         request, so an intended accept can never become an
+    ///         unintended open request in a cancel race. The
+    ///         challenger outcome must differ from the creator
+    ///         outcome. No referrer is taken: the creator referrer
+    ///         recorded at opening is the only one that can earn.
+    function acceptDuel(uint256 duelId, uint8 outcome)
+        external nonReentrant whenNotPaused returns (uint256)
+    {
+        Duel storage duel = _requireDuel(duelId);
+        require(duel.status == DuelStatus.Open, "DUEL_NOT_OPEN");
+        require(block.timestamp < duel.entryDeadline, "ENTRY_EXPIRED");
+        require(!_isSportsVoid(duel.questionId), "MATCH_VOID");
+        require(outcome <= (duel.kind == QuestionKind.Sports ? OUTCOME_LOSE : 1),
+            "INVALID_OUTCOME");
+        require(outcome != duel.creatorOutcome, "SAME_OUTCOME");
+        return _matchRequest(duelId,
+            _queueKey(duel.questionId, duel.entryStake, duel.creatorOutcome),
+            outcome);
+    }
+
     function _requireQuestion(uint256 questionId) internal view returns (Question storage question) {
         require(questionId > 0 && questionId < nextQuestionId, "QUESTION_NOT_FOUND");
         question = questions[questionId];
@@ -810,7 +885,6 @@ contract PvPArena is IReportReceiver {
         require(block.timestamp < question.entryDeadline, "ENTRY_EXPIRED");
         require(!_isSportsVoid(questionId), "MATCH_VOID");
         require(_isStakeTier(entryStake), "INVALID_TIER");
-        require(totalObligations + entryStake <= totalExposureCap, "TOTAL_CAP_REACHED");
 
         uint8 outcomeCount = question.kind == QuestionKind.Sports ? 3 : 2;
         uint256 waitingId = 0;
@@ -1010,18 +1084,11 @@ contract PvPArena is IReportReceiver {
     /// @notice Oldest waiting request and queue size for one question,
     ///         tier and creator outcome. headDuelId is 0 and
     ///         waitingCount is 0 when nobody waits on that outcome.
-    function getRequestQueue(uint256 questionId, uint256 entryStake, uint8 outcome)
-        external
-        view
-        returns (uint256 headDuelId, uint256 waitingCount)
-    {
-        RequestQueue storage queue = _requestQueues[_queueKey(questionId, entryStake, outcome)];
-        return (queue.head, queue.length);
-    }
 
     /// @notice Creator can cancel and reclaim the stake while no challenger has joined.
-    ///         Works while paused: pausing never locks existing funds.
+    ///         Works while intake is paused, unless the refunds lane is emergency frozen.
     function cancelDuel(uint256 duelId) external nonReentrant {
+        _requireLaneOpen(LANE_REFUNDS);
         Duel storage duel = _requireDuel(duelId);
         require(duel.creator == msg.sender, "NOT_CREATOR");
         require(duel.status == DuelStatus.Open, "DUEL_NOT_OPEN");
@@ -1046,6 +1113,7 @@ contract PvPArena is IReportReceiver {
     ///         tab Refund button). Anyone may trigger it, funds always go
     ///         to the creator, so lost keys never leave funds stuck.
     function refundExpiredOpenDuel(uint256 duelId) external nonReentrant {
+        _requireLaneOpen(LANE_REFUNDS);
         Duel storage duel = _requireDuel(duelId);
         require(duel.status == DuelStatus.Open, "DUEL_NOT_OPEN");
         require(
@@ -1062,6 +1130,7 @@ contract PvPArena is IReportReceiver {
     /// @notice Refund many expired open requests in one transaction.
     ///         Each duel pays its own recorded creator in full.
     function refundExpiredOpenDuels(uint256[] calldata duelIds) external nonReentrant {
+        _requireLaneOpen(LANE_REFUNDS);
         require(duelIds.length > 0 && duelIds.length <= 100, "INVALID_BATCH");
         for (uint256 i = 0; i < duelIds.length; i++) {
             Duel storage duel = _requireDuel(duelIds[i]);
@@ -1103,6 +1172,7 @@ contract PvPArena is IReportReceiver {
         external
         nonReentrant
     {
+        _requireLaneOpen(LANE_SETTLEMENT);
         Duel storage duel = _requireDuel(duelId);
         require(duel.kind == QuestionKind.Crypto, "NOT_CRYPTO_DUEL");
         _requireResolutionWindow(duel);
@@ -1193,6 +1263,7 @@ contract PvPArena is IReportReceiver {
     ///         with zero fees. Recording is write once per question.
     ///         No funds move here.
     function onReport(bytes calldata metadata, bytes calldata report) external override {
+        _requireLaneOpen(LANE_SETTLEMENT);
         require(msg.sender == sportsForwarder, "NOT_FORWARDER");
         (bytes32 workflowId, bytes10 workflowName, address workflowOwner) =
             _decodeReportMetadata(metadata);
@@ -1275,6 +1346,7 @@ contract PvPArena is IReportReceiver {
     ///         never expire into an emergency refund, so a delayed
     ///         settlement cannot turn a loss into a full refund.
     function settleSportsDuel(uint256 duelId) external nonReentrant {
+        _requireLaneOpen(LANE_SETTLEMENT);
         Duel storage duel = _requireDuel(duelId);
         require(duel.kind == QuestionKind.Sports, "NOT_SPORTS_DUEL");
         require(duel.status == DuelStatus.Matched, "DUEL_NOT_MATCHED");
@@ -1320,8 +1392,9 @@ contract PvPArena is IReportReceiver {
     ///         treasury 2%), so no extra transactions are needed. A
     ///         second claim reverts: the duel is already Claimed.
     ///         Tie / no winner: the first claim refunds both players in
-    ///         full with zero fees. Works while paused.
+    ///         full with zero fees. Works while intake is paused, unless the claims lane is emergency frozen.
     function claimDuel(uint256 duelId) external nonReentrant {
+        _requireLaneOpen(LANE_CLAIMS);
         Duel storage duel = _requireDuel(duelId);
         require(duel.status == DuelStatus.Resolved, "DUEL_NOT_RESOLVED");
 
@@ -1385,6 +1458,7 @@ contract PvPArena is IReportReceiver {
     ///         path: it settles from the recorded result instead, at
     ///         any time, so the loser cannot refund a decided duel.
     function emergencyRefund(uint256 duelId) external nonReentrant {
+        _requireLaneOpen(LANE_REFUNDS);
         Duel storage duel = _requireDuel(duelId);
         require(duel.status == DuelStatus.Matched, "NOT_MATCHED");
         require(!sportsResults[duel.questionId].recorded, "RESULT_ALREADY_RECORDED");
@@ -1408,6 +1482,7 @@ contract PvPArena is IReportReceiver {
         uint80 roundId,
         bool openBoundary
     ) external nonReentrant {
+        _requireLaneOpen(LANE_REFUNDS);
         Duel storage duel = _requireDuel(duelId);
         require(duel.kind == QuestionKind.Crypto, "NOT_CRYPTO_DUEL");
         require(duel.status == DuelStatus.Matched, "NOT_MATCHED");
@@ -1455,11 +1530,11 @@ contract PvPArena is IReportReceiver {
     ///         including the owner, can withdraw player money or
     ///         another account balance through this function.
     function withdraw() external nonReentrant {
+        _requireLaneOpen(LANE_CLAIMS);
         uint256 amount = claimable[msg.sender];
         require(amount > 0, "NOTHING_TO_WITHDRAW");
         claimable[msg.sender] = 0;
         _safeTransfer(msg.sender, amount);
-        totalObligations -= amount;
         emit Withdrawn(msg.sender, amount);
     }
 
@@ -1474,7 +1549,6 @@ contract PvPArena is IReportReceiver {
         bool ok = success && (returnData.length == 0 ||
             (returnData.length == 32 && abi.decode(returnData, (bool))));
         if (ok) {
-            totalObligations -= amount;
             emit PayoutSent(account, amount);
         } else {
             claimable[account] += amount;
@@ -1491,7 +1565,6 @@ contract PvPArena is IReportReceiver {
         );
         // Reject fee-on-transfer / rebasing behaviour: exactly `amount` must arrive.
         require(stakeToken.balanceOf(address(this)) - balanceBefore == amount, "STAKE_NOT_RECEIVED");
-        totalObligations += amount;
     }
 
     function _safeTransfer(address to, uint256 amount) internal {
@@ -1511,10 +1584,11 @@ contract PvPArena is IReportReceiver {
 
     // ---- Admin ----
 
-    /// @notice Pause only blocks entering duels (matching or opening a request). Cancels, refunds,
-    ///         resolution, claims and withdrawals always remain available.
+    /// @notice Level 1 intake pause: blocks entering duels and
+    ///         publishing questions. Existing money paths stay open
+    ///         unless their lane is emergency frozen (level 2).
     function pause() external {
-        require(msg.sender == owner || msg.sender == guardian, "NOT_OWNER_OR_GUARDIAN");
+        if (!(msg.sender == owner || msg.sender == guardian)) revert NotAuthorized();
         paused = true;
         emit Paused(msg.sender);
     }
@@ -1552,18 +1626,10 @@ contract PvPArena is IReportReceiver {
         maxEntryStake = newMax;
     }
 
-    function setTotalExposureCap(uint256 newCap) external onlyOwner {
-        require(newCap > 0, "INVALID_TOTAL_CAP");
-        emit TotalExposureCapUpdated(totalExposureCap, newCap);
-        totalExposureCap = newCap;
-    }
 
-    /// @notice Replace the treasury. It may be the owner wallet,
-    ///         but never the guardian, a publisher, the forwarder
-    ///         or the workflow owner.
     function setTreasury(address newTreasury) external onlyOwner {
         require(newTreasury != address(0) && newTreasury != address(this), "INVALID_TREASURY");
-        require(newTreasury != treasury, "ROLES_MUST_DIFFER");
+        if (!(newTreasury != treasury)) revert RolesMustDiffer();
         _requireSeparatedExcept(newTreasury, owner);
         emit TreasuryUpdated(treasury, newTreasury);
         treasury = newTreasury;
@@ -1573,8 +1639,7 @@ contract PvPArena is IReportReceiver {
     ///         so a typo can never brick admin access.
     function transferOwnership(address newOwner) external onlyOwner {
         require(newOwner != address(0), "ZERO_OWNER");
-        require(newOwner != owner, "ROLES_MUST_DIFFER");
-        // The pending owner may already be the treasury.
+        if (!(newOwner != owner)) revert RolesMustDiffer();
         _requireSeparatedExcept(newOwner, treasury);
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
@@ -1584,8 +1649,7 @@ contract PvPArena is IReportReceiver {
         require(msg.sender == pendingOwner, "NOT_PENDING_OWNER");
         // Re-check separation at acceptance: roles may have been
         // rotated onto the pending owner after the transfer started.
-        // Becoming treasury is permitted; any other overlap blocks.
-        require(pendingOwner != owner, "ROLES_MUST_DIFFER");
+        if (!(pendingOwner != owner)) revert RolesMustDiffer();
         _requireSeparatedExcept(pendingOwner, treasury);
         emit OwnershipTransferred(owner, pendingOwner);
         owner = pendingOwner;

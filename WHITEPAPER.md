@@ -181,8 +181,11 @@ every share has been sent.
    action, with zero platform fees.
 
 5. Prior to an opponent joining the contest, the creator may
-   voluntarily cancel their request at any time and reclaim their
-   full deposit without fee deduction or penalty.
+   voluntarily cancel their request and reclaim their full deposit
+   without fee deduction or penalty, except while the arena
+   refunds and cancel lane is emergency frozen (see "Emergency
+   pause and exit freeze" below). A freeze delays the cancel; it
+   does not change the deposit amount or the refund recipient.
 
 6. In the event of a tie outcome (for crypto, a doji candle where
    the close price exactly equals the open price) or if none of the
@@ -353,7 +356,9 @@ Tickets are generic per tier and live in the wallet on-chain ticket
 box, separate from any symbol or day. A player can buy any number
 of tickets of one tier in a single transaction, for example 100
 tickets at $1 for $100. Unused tickets wait in the box with no
-expiry and can be refunded in full at any time. Submitting a
+expiry and can be refunded in full, except while the jackpot
+unused-ticket refund lane is emergency frozen (see "Emergency
+pause and exit freeze" below). Submitting a
 prediction spends one ticket from the box: the player predicts the
 close price in whole dollars only, with no cents (for example 47652
 for BTC or 1561 for ETH), before entry closes at 18:00 UTC on the
@@ -446,28 +451,85 @@ treasury are the same founder wallet, and one protocol bot wallet
 publishes questions and records rehearsal prices and football
 results, as stated in the trust model above.
 
-A real-money deployment starts as a soft launch. Only the $1 and
-$5 tiers are open, and each contract also has a total escrow cap
-that bounds all player money held at one time, including unclaimed
-balances. The starting total cap is $500 per contract. Caps are
-raised only in steps after live operation without incidents, and a
-material increase requires an external audit first. Current cap
-values are readable on-chain from each contract.
+A real-money deployment starts as a soft launch with only the $1
+and $5 tiers open. There is no total escrow cap and no participant
+cap: any number of players may create and accept requests. The
+tier cap is raised only in steps after live operation without
+incidents, and a material increase requires an external audit
+first. The current tier cap is readable on-chain from each
+contract.
 
 Both contracts start paused at deployment and open only after the
 deployment is verified on-chain. For real money the contract owner
-must be a multisig. A separate guardian address can pause new
-entry in an incident but cannot unpause, move funds or change
-settings. Pausing never
-blocks cancel, refund, settlement, claim or withdraw, so player
-funds are never locked by a pause. No admin address can withdraw
-player money, change a recorded result or redirect a live pot:
-withdraw pays only the caller own credited balance, and every
-payout goes to the addresses recorded on-chain for that duel or
-pool. For real money, owner, treasury, guardian, question
-publisher and result delivery must be separate addresses; that
-separation does not exist in the current rehearsal, where the
+must be a multisig. For real money, owner, treasury, guardian,
+question publisher and result delivery must be separate addresses;
+that separation does not exist in the current rehearsal, where the
 roles above are combined as stated.
+
+### Emergency pause and exit freeze
+
+The contracts in this repository have two emergency levels. They
+apply to a deployment only when its verified source includes them;
+check the deployment record and the on-chain pause and freeze state
+for the contract in use. Earlier wording that a pause could never
+lock funds no longer describes these controls: level 1 alone does
+not block exits, but level 2 can temporarily freeze an exit lane.
+
+- **Level 1, intake pause.** The guardian or the owner can pause
+  intake: new questions and duel entry in the arena, and ticket
+  purchases and prediction submission in Grand Jackpot. Only the
+  owner can unpause. The intake pause has no automatic expiry, so
+  intake stays closed until the owner unpauses. By itself, level 1
+  does not block cancel, refund, settlement, claim or withdraw.
+- **Level 2, scoped lane freeze.** The guardian or the owner can
+  freeze one money-moving lane at a time in a contract. Freezing
+  one lane does not freeze the other lanes unless each is frozen
+  separately. The arena lanes are refunds and cancel; claims and
+  withdrawals; and settlement and oracle result recording. The
+  Grand Jackpot lanes are unused-ticket refunds; settlement and
+  rollover; and claims and withdrawals. While a lane is frozen,
+  transactions in that lane revert for every wallet, including a
+  permissionless settlement, refund, rollover or claim trigger.
+  This is a temporary exit freeze for the affected lane: money in
+  that lane cannot move until the lane reopens.
+- **Guardian limit.** A guardian freeze lasts at most 2 hours.
+  The guardian cannot extend a freeze, unfreeze a lane, unpause
+  intake, move funds or change settings. After a guardian hold on
+  a lane ends, a 24-hour guardian cooldown applies to that lane
+  before the guardian can freeze it again. The cooldown is per
+  lane. A compromised guardian key can therefore halt intake until
+  the owner unpauses, and can delay each exit lane for up to
+  2 hours at a time, subject to the cooldown.
+- **Owner limit.** The owner can freeze a lane, unfreeze it early,
+  and extend an active freeze, including a freeze started by the
+  guardian, in steps of at most 24 hours each. No lane freeze can
+  run past 10 days from the first freeze of that incident on that
+  lane. At expiry the lane reopens automatically; no unfreeze
+  transaction is needed. The 10-day cap is per incident and per
+  lane, not a lifetime cap: after a lane reopens, the owner can
+  start a new freeze incident on that lane. Players therefore
+  trust the owner, which must be a multisig for real money, not to
+  abuse or repeat freezes to delay exits, and trust that the owner
+  and guardian keys are not compromised.
+- **What a freeze cannot do.** A freeze is lane-wide and cannot
+  target a single user or wallet. It cannot change a recorded
+  recipient or amount, set or change a result, or redirect a live
+  pot or pool. No admin address can sweep or withdraw the stake
+  token or player money: withdraw pays only the caller own
+  credited balance, and every payout goes to the addresses
+  recorded on-chain for that duel or pool. Read-only access stays
+  open during a pause or freeze, so balances, duel and pool state,
+  and freeze expiry can still be read on-chain.
+- **Limits of a freeze.** A freeze buys investigation time only.
+  The contracts are not upgradeable, so a freeze cannot repair a
+  bug in deployed logic, move funds to a fixed contract, or force
+  a payout through a permanently broken path. If a bug is
+  permanent, recovery is not promised, and when the freeze expires
+  the lane reopens even if the problem is unresolved. A freeze
+  also does not extend entry, settlement, oracle or claim
+  deadlines, so a long settlement freeze can push a duel or pool
+  into its existing emergency refund or rollover rule instead of a
+  normal settlement.
 
 ## Age, eligibility and responsible play
 
