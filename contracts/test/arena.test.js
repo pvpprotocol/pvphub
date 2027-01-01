@@ -1127,3 +1127,58 @@ test("specific accept reverts after cancel instead of opening a request", async 
   assert.equal(duel.referrer, w.addr.referrer);
   await expectRevert(w.arena.connect(w.carol).acceptDuel(2, 0), "accept matched");
 });
+
+test("winning claim: blocked winner credited claimable, other shares paid, one claim only", async () => {
+  const w = await deployWorld();
+  const deploy = async (artifact, signer, args) => {
+    const contract = await new ethers.ContractFactory(
+      artifact.abi, artifact.bytecode, signer).deploy(...args);
+    await contract.deployed();
+    return contract;
+  };
+  const badToken = await deploy(artifacts.malformedToken, w.owner, []);
+  const arena = await deploy(artifacts.arena, w.stranger, [[
+    w.addr.owner, w.addr.creator, badToken.address, w.addr.treasury, USD(100),
+    w.feeds.BTC.address, w.feeds.ETH.address, w.feeds.SOL.address,
+    w.feeds.HYPE.address, w.feeds.BNB.address, w.forwarderContract.address,
+    ethers.utils.id("test-workflow"), w.addr.workflowOwner,
+    ethers.utils.formatBytes32String("testflow").slice(0, 22),
+    w.addr.guardian,
+  ]]);
+  await arena.connect(w.owner).unpause();
+  for (const signer of [w.alice, w.bob]) {
+    await badToken.connect(signer).faucet(USD(100));
+    await badToken.connect(signer).approve(arena.address, USD(100));
+  }
+  const start = (await w.now()) + 3600;
+  const settle = start + 900;
+  await arena.connect(w.creator).createQuestion("BTC", 0, start, start, settle);
+  await arena.connect(w.alice).enterDuel(1, USD(10), true, ZERO);
+  await arena.connect(w.bob).enterDuel(1, USD(10), false, ZERO);
+  await w.travelTo(start);
+  const openRoundId = await w.feeds.BTC.callStatic.pushRound(PRICE(100000), start);
+  await w.feeds.BTC.pushRound(PRICE(100000), start);
+  await w.travelTo(settle);
+  const closeRoundId = await w.feeds.BTC.callStatic.pushRound(PRICE(101000), settle);
+  await w.feeds.BTC.pushRound(PRICE(101000), settle);
+  await arena.settleCryptoDuel(1, openRoundId, closeRoundId);
+  // Winner alice cannot receive transfers. Loser bob claims first:
+  // bob cashback and treasury share are paid, alice 90 percent is
+  // credited to her claimable balance exactly, nothing is lost.
+  await badToken.setBlockedRecipient(w.addr.alice);
+  const bobBefore = await badToken.balanceOf(w.addr.bob);
+  const treasuryBefore = await badToken.balanceOf(w.addr.treasury);
+  await arena.connect(w.bob).claimDuel(1);
+  assert.equal((await badToken.balanceOf(w.addr.bob)).sub(bobBefore).toString(), USD(0.6).toString());
+  assert.equal((await badToken.balanceOf(w.addr.treasury)).sub(treasuryBefore).toString(), USD(1.4).toString());
+  assert.equal((await arena.claimable(w.addr.alice)).toString(), USD(18).toString());
+  assert.equal((await arena.duels(1)).status, 5); // Claimed
+  // The single claim already happened: neither side can claim again.
+  await expectRevert(arena.connect(w.alice).claimDuel(1), "second claim by winner");
+  await expectRevert(arena.connect(w.bob).claimDuel(1), "second claim by loser");
+  await badToken.setBlockedRecipient(ZERO);
+  const aliceBefore = await badToken.balanceOf(w.addr.alice);
+  await arena.connect(w.alice).withdraw();
+  assert.equal((await badToken.balanceOf(w.addr.alice)).sub(aliceBefore).toString(), USD(18).toString());
+  assert.equal((await arena.claimable(w.addr.alice)).toNumber(), 0);
+});
