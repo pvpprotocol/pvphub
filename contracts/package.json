@@ -1,0 +1,19 @@
+{
+  "description": "PvPArena contract and its local test suite",
+  "devDependencies": {
+    "ethers": "5.8.0",
+    "ganache": "^7.9.2",
+    "solc": "0.8.30"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "name": "pvphub-contracts",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/arena.test.js test/jackpot.test.js test/mainnet-dry-run.test.js",
+    "compile": "node test/compile-check.js"
+  },
+  "version": "1.0.0"
+}

@@ -1,0 +1,5 @@
+# Every change needs review from the project owner.
+# Pair this with branch protection on main (require pull request,
+# require Code Owners review, require status checks) in the
+# repository settings; see SECURITY.md.
+* @pvpprotocol
