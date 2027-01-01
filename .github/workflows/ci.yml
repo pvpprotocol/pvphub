@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege: no job in this workflow writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contracts:
+    name: Contract compile and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions are pinned to full commit SHAs; Dependabot proposes bumps.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: Install contract test dependencies from the lockfile
+        working-directory: contracts
+        run: npm ci --no-audit --no-fund
+      - name: Production compile check (solc 0.8.30, cancun)
+        working-directory: contracts
+        run: npm run compile
+      - name: Run contract test suite
+        working-directory: contracts
+        run: npm test
+
+  scans:
+    name: Repository scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan for secrets, personal data and forbidden characters
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          skip_dirs = {".git", "node_modules"}
+          text_exts = {".html", ".js", ".json", ".md", ".sol", ".svg",
+                       ".txt", ".yml", ".yaml", ".toml", ".cfg", ".ini"}
+          # Pattern fragments are joined so this file does not match itself.
+          secret_patterns = [
+              r"(?i)(private[_ ]?key|secret|mnemonic|seed phrase|api[_-]?key|access[_-]?token)"
+              r"\s*[:=]\s*[\"'][0-9a-zA-Z_\-/+]{16,}",
+              r"-----BEGIN [A-Z ]*PRIVATE" + r" KEY-----",
+              r"\bgh[pousr]_[0-9a-zA-Z]{36,}\b",
+              r"\bgithub" + r"_pat_[0-9a-zA-Z_]{50,}\b",
+              r"\bAKIA[0-9A-Z]{16}\b",
+              r"\bxox[baprs]-[0-9a-zA-Z-]{10,}\b",
+              r"[0-9a-zA-Z._%+-]+@" + r"gmail\.com",
+              r"(?i)founder (who )?(lives|living) in\b",
+          ]
+          forbidden_names = ["Sol" + "ana", "GI" + "WA"]
+          compiled = [re.compile(p) for p in secret_patterns]
+          failures = []
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d not in skip_dirs]
+              for name in files:
+                  path = os.path.join(root, name)
+                  if name.startswith(".env") and not name.endswith(".example"):
+                      failures.append(f"{path}: env file must not be committed")
+                      continue
+                  if name.lower().endswith((".pem", ".key", ".p12", ".keystore")):
+                      failures.append(f"{path}: key material must not be committed")
+                      continue
+                  if os.path.splitext(name)[1].lower() not in text_exts \
+                          and name not in ("CNAME", "CODEOWNERS", ".gitignore"):
+                      continue
+                  try:
+                      text = open(path, encoding="utf-8").read()
+                  except (UnicodeDecodeError, OSError):
+                      continue
+                  if "\u2014" in text or "\u2013" in text:
+                      failures.append(f"{path}: long dash character")
+                  for pattern in compiled:
+                      if pattern.search(text):
+                          failures.append(f"{path}: possible secret or personal data")
+                          break
+                  for word in forbidden_names:
+                      if word in text:
+                          failures.append(f"{path}: forbidden name")
+          if failures:
+              print("\n".join(sorted(set(failures))))
+              sys.exit(1)
+          print("Scans clean.")
+          PY
