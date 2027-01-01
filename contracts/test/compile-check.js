@@ -14,7 +14,7 @@ const solc = require("solc");
 
 const dir = path.join(__dirname, "..");
 const sources = {};
-for (const name of ["PvPArena.sol", "PvPJackpot.sol", "MockUSDC.sol", "MockPriceFeed.sol"]) {
+for (const name of ["PvPArena.sol", "PvPJackpot.sol", "MockUSDC.sol", "MockPriceFeed.sol", "TestnetReportForwarder.sol"]) {
   sources[name] = { content: fs.readFileSync(path.join(dir, name), "utf8") };
 }
 const input = {
