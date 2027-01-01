@@ -2,7 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateConfig, dryRun } = require("../deploy-testnet-bundle.js");
+const {
+  validateConfig, dryRun, MAX_UINT256, totalExposureCap,
+} = require("../deploy-testnet-bundle.js");
 
 const addr = (n) => "0x" + String(n).padStart(40, "0");
 const NOW = Math.floor(Date.UTC(2027, 0, 1, 22, 30) / 1000);
@@ -21,15 +23,31 @@ function validConfig() {
     arenaFeeds: { BTC: addr(11), ETH: addr(12), SOL: addr(13), HYPE: addr(14), BNB: addr(15) },
     jackpotFeeds: [addr(11), addr(12), addr(16), addr(17), addr(18), addr(19), addr(20)],
     maxEntryStakeUsd: 1000,
-    arenaTotalExposureCapUsd: 100000,
+    arenaTotalExposureCapUsd: "unlimited",
     jackpotMaxTicketTierUsd: 1000,
-    jackpotTotalExposureCapUsd: 100000,
+    jackpotTotalExposureCapUsd: "unlimited",
     jackpotFirstDayStart: Math.floor(Date.UTC(2027, 0, 2) / 1000),
   };
 }
 
 test("valid testnet bundle config passes", () => {
   assert.deepEqual(validateConfig(validConfig(), NOW), []);
+});
+
+test("unlimited total exposure maps to the uint256 maximum", () => {
+  assert.equal(MAX_UINT256, ((1n << 256n) - 1n).toString());
+  assert.equal(totalExposureCap("unlimited"), MAX_UINT256);
+  assert.equal(totalExposureCap(100000), "100000000000");
+  assert.deepEqual(validateConfig(validConfig(), NOW), []);
+});
+
+test("zero or unknown total exposure cap is refused", () => {
+  for (const value of [0, -1, 1.5, "none", null]) {
+    const config = validConfig();
+    config.arenaTotalExposureCapUsd = value;
+    assert.ok(validateConfig(config, NOW)
+      .some((e) => e.includes("arenaTotalExposureCapUsd")));
+  }
 });
 
 test("mainnet chain id is refused", () => {
@@ -71,6 +89,12 @@ test("local dry run deploys the paused bundle and verifies it", async () => {
   assert.equal(result.dryRun, true);
   assert.equal(result.chainId, 46630);
   assert.equal(result.startsPaused, true);
+  assert.equal(result.caps.maxEntryStakeUsd, 1000);
+  assert.equal(result.caps.jackpotMaxTicketTierUsd, 1000);
+  assert.equal(result.caps.arenaTotalExposureCap, "unlimited");
+  assert.equal(result.caps.jackpotTotalExposureCap, "unlimited");
+  assert.equal(result.caps.arenaTotalExposureCapBaseUnits, MAX_UINT256);
+  assert.equal(result.caps.jackpotTotalExposureCapBaseUnits, MAX_UINT256);
   const addresses = Object.values(result.contracts);
   assert.equal(addresses.length, 4);
   assert.equal(new Set(addresses.map((a) => a.toLowerCase())).size, 4);

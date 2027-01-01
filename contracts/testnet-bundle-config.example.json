@@ -6,7 +6,7 @@
     "HYPE": "0xC6915D60E86368fC57A5De9C1De46b8B73135D78",
     "SOL": "0x42FAA4f6Be9bAE95eD23600f0D362750586309dd"
   },
-  "arenaTotalExposureCapUsd": 100000,
+  "arenaTotalExposureCapUsd": "unlimited",
   "chainId": 46630,
   "guardian": "0x0000000000000000000000000000000000000003",
   "jackpotFeeds": [
@@ -20,7 +20,7 @@
   ],
   "jackpotFirstDayStart": 1798848000,
   "jackpotMaxTicketTierUsd": 1000,
-  "jackpotTotalExposureCapUsd": 100000,
+  "jackpotTotalExposureCapUsd": "unlimited",
   "maxEntryStakeUsd": 1000,
   "owner": "0x7981683b79Fe3D1Ef7886F4737Eb8e7fdF490754",
   "publisher": "0xeCdC165ed45278beC36Bdc647d691186019654F7",
