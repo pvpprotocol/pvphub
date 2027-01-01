@@ -7,7 +7,7 @@
 //
 // Default mode is a local dry run: it compiles the contracts,
 // deploys the whole bundle to an in-process local chain with mock
-// feeds and a mock stake token, verifies every role, feed, cap and
+// feeds and a mock stake token, verifies every role, feed, tier cap and
 // paused flag on-chain, and prints the deployment manifest. It
 // never connects to a network and never reads a key.
 //
@@ -29,12 +29,10 @@
 //   sportsWorkflowId, sportsWorkflowOwner, sportsWorkflowName,
 //   stakeToken, arenaFeeds {BTC,ETH,SOL,HYPE,BNB},
 //   jackpotFeeds [BTC,ETH,GOLD,SPX,TSLA,ANT,SPCX],
-//   maxEntryStakeUsd, arenaTotalExposureCapUsd,
-//   jackpotMaxTicketTierUsd, jackpotTotalExposureCapUsd
-//   (each total exposure cap is "unlimited" or a positive whole
-//   dollar amount; "unlimited" deploys type(uint256).max because
-//   the contracts have no disable sentinel and reject zero),
+//   maxEntryStakeUsd, jackpotMaxTicketTierUsd,
 //   jackpotFirstDayStart (UTC midnight, in the future)
+// There is no total exposure cap: any number of players may
+// enter. Only the per-duel and per-ticket tier caps apply.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -44,14 +42,6 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 const ARENA_SYMBOLS = ["BTC", "ETH", "SOL", "HYPE", "BNB"];
 const JACKPOT_SYMBOLS = ["BTC", "ETH", "GOLD", "SPX", "TSLA", "ANT", "SPCX"];
 const TIERS_USD = [1, 5, 10, 100, 1000];
-const UNLIMITED_TOTAL_EXPOSURE_CAP = "unlimited";
-// The contracts always enforce totalObligations <= totalExposureCap
-// and reject a zero cap, so there is no true off switch. The
-// maximum uint256 is the effectively unlimited value: obligations
-// are bounded by tokens actually transferred into the contract,
-// far below this ceiling, so entry is never rejected for total
-// exposure. Per-duel and per-ticket tier caps stay separate.
-const MAX_UINT256 = ((1n << 256n) - 1n).toString();
 
 function isAddress(value) {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value) &&
@@ -172,20 +162,6 @@ function validateConfig(config, nowSeconds) {
       fail(field + " must be one of the stake tiers " + TIERS_USD.join("/"));
     }
   }
-  for (const field of ["arenaTotalExposureCapUsd", "jackpotTotalExposureCapUsd"]) {
-    if (config[field] !== UNLIMITED_TOTAL_EXPOSURE_CAP &&
-        (!Number.isInteger(config[field]) || config[field] <= 0)) {
-      fail(field + " must be \"unlimited\" or a positive whole dollar amount");
-    }
-  }
-  if (Number.isInteger(config.arenaTotalExposureCapUsd) &&
-      config.arenaTotalExposureCapUsd < 2 * (config.maxEntryStakeUsd || 0)) {
-    fail("arenaTotalExposureCapUsd must cover at least one matched duel");
-  }
-  if (Number.isInteger(config.jackpotTotalExposureCapUsd) &&
-      config.jackpotTotalExposureCapUsd < (config.jackpotMaxTicketTierUsd || 0)) {
-    fail("jackpotTotalExposureCapUsd must cover at least one ticket");
-  }
 
   const firstDay = config.jackpotFirstDayStart;
   if (!Number.isInteger(firstDay) || firstDay % 86400 !== 0) {
@@ -202,8 +178,8 @@ function validateConfig(config, nowSeconds) {
     "chainId", "rpcUrl", "owner", "treasury", "guardian", "publisher",
     "sportsWorkflowId", "sportsWorkflowOwner", "sportsWorkflowName",
     "stakeToken", "arenaFeeds", "jackpotFeeds", "maxEntryStakeUsd",
-    "arenaTotalExposureCapUsd", "jackpotMaxTicketTierUsd",
-    "jackpotTotalExposureCapUsd", "jackpotFirstDayStart",
+"jackpotMaxTicketTierUsd",
+"jackpotFirstDayStart",
   ]);
   for (const field of Object.keys(config)) {
     if (!knownFields.has(field)) fail("unknown config field: " + field);
@@ -227,7 +203,7 @@ function compileContracts() {
     language: "Solidity",
     sources,
     settings: {
-      optimizer: { enabled: true, runs: 200 },
+      optimizer: { enabled: true, runs: 1 },
       viaIR: true,
       // Shanghai for the local dry run EVM; the production compile
       // check covers cancun. Execute mode uses the same artifacts
@@ -255,8 +231,6 @@ function compileContracts() {
 }
 
 const usd = (n) => String(n * 1000000);
-const totalExposureCap = (value) =>
-  value === UNLIMITED_TOTAL_EXPOSURE_CAP ? MAX_UINT256 : usd(value);
 
 function arenaConfig(config, forwarderAddress) {
   return {
@@ -274,7 +248,6 @@ function arenaConfig(config, forwarderAddress) {
     sportsWorkflowId: config.sportsWorkflowId,
     sportsWorkflowOwner: config.sportsWorkflowOwner,
     sportsWorkflowName: config.sportsWorkflowName,
-    totalExposureCap: totalExposureCap(config.arenaTotalExposureCapUsd),
     guardian: config.guardian,
   };
 }
@@ -304,7 +277,6 @@ async function deployBundle(ethers, signer, config, artifacts) {
     config.jackpotFeeds,
     config.jackpotFirstDayStart,
     usd(config.jackpotMaxTicketTierUsd),
-    totalExposureCap(config.jackpotTotalExposureCapUsd),
   ]);
 
   return { forwarder, cryptoArena, sportsArena, jackpot };
@@ -331,8 +303,6 @@ async function verifyBundle(ethers, bundle, config) {
     check(label + " paused", await arena.paused(), true);
     check(label + " maxEntryStake", await arena.maxEntryStake(),
       usd(config.maxEntryStakeUsd));
-    check(label + " totalExposureCap", await arena.totalExposureCap(),
-      totalExposureCap(config.arenaTotalExposureCapUsd));
     check(label + " sportsForwarder", await arena.sportsForwarder(),
       bundle.forwarder.address);
     check(label + " sportsWorkflowOwner", await arena.sportsWorkflowOwner(),
@@ -340,7 +310,7 @@ async function verifyBundle(ethers, bundle, config) {
     check(label + " publisher authorized",
       await arena.questionCreators(config.publisher), true);
     for (const symbol of ARENA_SYMBOLS) {
-      check(label + " feed " + symbol, await arena.priceFeedFor(symbol),
+      check(label + " feed " + symbol, await arena[symbol.toLowerCase() + "Feed"](),
         config.arenaFeeds[symbol]);
     }
     check(label + " nextQuestionId", await arena.nextQuestionId(), 1);
@@ -357,8 +327,6 @@ async function verifyBundle(ethers, bundle, config) {
     config.jackpotFirstDayStart);
   check("jackpot maxTicketTier", await jackpot.maxTicketTier(),
     usd(config.jackpotMaxTicketTierUsd));
-  check("jackpot totalExposureCap", await jackpot.totalExposureCap(),
-    totalExposureCap(config.jackpotTotalExposureCapUsd));
   for (let i = 0; i < JACKPOT_SYMBOLS.length; i++) {
     check("jackpot feed " + JACKPOT_SYMBOLS[i], await jackpot.feedFor(i),
       config.jackpotFeeds[i]);
@@ -409,13 +377,7 @@ function manifest(config, bundle, dryRun) {
     jackpotFeeds: config.jackpotFeeds,
     caps: {
       maxEntryStakeUsd: config.maxEntryStakeUsd,
-      arenaTotalExposureCap: config.arenaTotalExposureCapUsd,
-      arenaTotalExposureCapBaseUnits:
-        totalExposureCap(config.arenaTotalExposureCapUsd),
       jackpotMaxTicketTierUsd: config.jackpotMaxTicketTierUsd,
-      jackpotTotalExposureCap: config.jackpotTotalExposureCapUsd,
-      jackpotTotalExposureCapBaseUnits:
-        totalExposureCap(config.jackpotTotalExposureCapUsd),
     },
     jackpotFirstDayStart: config.jackpotFirstDayStart,
     startsPaused: true,
@@ -472,9 +434,7 @@ async function dryRun(config) {
     },
     jackpotFeeds: JACKPOT_SYMBOLS.map((s) => feeds[s]),
     maxEntryStakeUsd: config.maxEntryStakeUsd || 1000,
-    arenaTotalExposureCapUsd: config.arenaTotalExposureCapUsd ?? UNLIMITED_TOTAL_EXPOSURE_CAP,
     jackpotMaxTicketTierUsd: config.jackpotMaxTicketTierUsd || 1000,
-    jackpotTotalExposureCapUsd: config.jackpotTotalExposureCapUsd ?? UNLIMITED_TOTAL_EXPOSURE_CAP,
     jackpotFirstDayStart: config.jackpotFirstDayStart ||
       (Math.floor(Date.now() / 86400000) + 1) * 86400,
   });
@@ -574,5 +534,4 @@ if (require.main === module) {
 
 module.exports = {
   validateConfig, dryRun, TESTNET_CHAIN_ID,
-  UNLIMITED_TOTAL_EXPOSURE_CAP, MAX_UINT256, totalExposureCap,
 };

@@ -81,21 +81,6 @@ function validateConfig(config, nowSeconds) {
       fail(field + " must be 1 or 5 for the soft launch");
     }
   }
-  for (const field of ["arenaTotalExposureCapUsd", "jackpotTotalExposureCapUsd"]) {
-    const value = config[field];
-    if (!Number.isInteger(value) || value <= 0 || value > SOFT_LAUNCH_MAX_TOTAL_CAP_USD) {
-      fail(field + " must be a whole dollar amount from 1 to " +
-        SOFT_LAUNCH_MAX_TOTAL_CAP_USD + " for the soft launch");
-    }
-  }
-  if (Number.isInteger(config.arenaTotalExposureCapUsd) &&
-      config.arenaTotalExposureCapUsd < 2 * (config.maxEntryStakeUsd || 0)) {
-    fail("arenaTotalExposureCapUsd must cover at least one matched duel");
-  }
-  if (Number.isInteger(config.jackpotTotalExposureCapUsd) &&
-      config.jackpotTotalExposureCapUsd < (config.jackpotMaxTicketTierUsd || 0)) {
-    fail("jackpotTotalExposureCapUsd must cover at least one ticket");
-  }
 
   const arenaFeeds = config.arenaFeeds || {};
   const arenaSymbols = ["BTC", "ETH", "SOL", "HYPE", "BNB"];
@@ -190,8 +175,8 @@ function validateConfig(config, nowSeconds) {
   const knownFields = new Set([
     "network", "chainId", "ownerMultisig", "treasury", "guardian",
     "publisher", "priceKey", "sportsForwarder", "stakeToken",
-    "maxEntryStakeUsd", "arenaTotalExposureCapUsd",
-    "jackpotMaxTicketTierUsd", "jackpotTotalExposureCapUsd",
+    "maxEntryStakeUsd",
+    "jackpotMaxTicketTierUsd",
     "arenaFeeds", "jackpotFeeds", "sportsWorkflowId",
     "sportsWorkflowOwner", "sportsWorkflowName",
     "jackpotFirstDayStart", "attestations",
@@ -226,7 +211,6 @@ function constructorSummary(config) {
       stakeToken: config.stakeToken,
       treasury: config.treasury,
       maxEntryStake: usd(config.maxEntryStakeUsd),
-      totalExposureCap: usd(config.arenaTotalExposureCapUsd),
       guardian: config.guardian,
       feeds: config.arenaFeeds,
       sportsForwarder: config.sportsForwarder,
@@ -243,7 +227,6 @@ function constructorSummary(config) {
       feeds: config.jackpotFeeds,
       firstDayStart: config.jackpotFirstDayStart,
       maxTicketTier: usd(config.jackpotMaxTicketTierUsd),
-      totalExposureCap: usd(config.jackpotTotalExposureCapUsd),
       startsPaused: true,
     },
   };

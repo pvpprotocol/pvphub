@@ -18,7 +18,7 @@ function compile() {
   }
   const out = JSON.parse(solc.compile(JSON.stringify({
     language: "Solidity", sources,
-    settings: { optimizer: { enabled: true, runs: 200 }, viaIR: true, evmVersion: "shanghai",
+    settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true, evmVersion: "shanghai",
       outputSelection: { "*": { "*": ["abi", "evm.bytecode.object"] } } },
   })));
   const errors = (out.errors || []).filter((e) => e.severity === "error");
@@ -46,7 +46,7 @@ async function deploy() {
   const [btcFeed, ethFeed] = feeds;
   const jackpot = await deploy(artifacts.jackpot, owner, await owner.getAddress(), await treasury.getAddress(),
     await guardian.getAddress(), token.address, feeds.map((f) => f.address), firstDay,
-    USD(1000), USD(10000));
+    USD(1000));
   // Contracts start paused; unpause after deploy like the checklist.
   await jackpot.setPaused(false);
   for (const p of [alice, bob, carol]) {
@@ -134,7 +134,6 @@ test("no winner: submitted money rolls over and cannot be refunded", async () =>
   await assert.rejects(jackpot.connect(bob).claimTicket(1));
   assert.equal((await token.balanceOf(await alice.getAddress())).sub(aliceBefore).toNumber(), 0);
   assert.equal((await token.balanceOf(jackpot.address)).toNumber(), USD(10).toNumber());
-  assert.equal((await jackpot.totalObligations()).toNumber(), USD(10).toNumber());
 });
 
 test("invalid symbol, tier and late entry revert", async () => {
@@ -340,23 +339,21 @@ test("generic tickets: buy many into the box, predictions capped at two per pool
 });
 
 
-test("soft launch caps, guardian pause, rotation and withdraw limits", async () => {
+test("tier cap, no total cap, guardian pause, rotation and withdraw limits", async () => {
   const { token, feeds, jackpot, firstDay } = await deploy();
   const aliceAddr = await alice.getAddress();
-  // Soft launch settings: $5 max tier, $12 total escrow.
+  // Per-ticket tier cap only: there is no total exposure cap.
   await jackpot.setMaxTicketTier(USD(5));
-  await jackpot.setTotalExposureCap(USD(12));
   await assert.rejects(jackpot.connect(alice).buyTickets(USD(10), 1));
   await jackpot.connect(alice).buyTickets(USD(5), 2);
-  await assert.rejects(jackpot.connect(bob).buyTickets(USD(5), 1));
+  await jackpot.connect(bob).buyTickets(USD(5), 10);
   await jackpot.connect(bob).buyTickets(USD(1), 2);
-  assert.equal((await jackpot.totalObligations()).toNumber(), USD(12).toNumber());
+  await jackpot.connect(bob).refundTickets(USD(5), 10);
   // A ticket bought before a cap lowering stays refundable but is
   // not playable above the cap.
   await jackpot.setMaxTicketTier(USD(1));
   await assert.rejects(jackpot.connect(alice).submitPrediction(0, USD(5), firstDay, 95000));
   await jackpot.connect(alice).refundTickets(USD(5), 2);
-  assert.equal((await jackpot.totalObligations()).toNumber(), USD(2).toNumber());
 
   // Nobody can withdraw escrowed player money.
   for (const signer of [owner, guardian, treasury, carol]) {
@@ -369,9 +366,8 @@ test("soft launch caps, guardian pause, rotation and withdraw limits", async () 
   await assert.rejects(jackpot.connect(bob).buyTickets(USD(1), 1));
   await assert.rejects(jackpot.connect(guardian).setPaused(false));
   await assert.rejects(jackpot.connect(guardian).setMaxTicketTier(USD(1000)));
-  // Refunds stay open while paused.
+  // Refunds stay open under the level 1 intake pause alone.
   await jackpot.connect(bob).refundTickets(USD(1), 2);
-  assert.equal((await jackpot.totalObligations()).toNumber(), 0);
   await jackpot.setPaused(false);
 
   // Owner and treasury are replaceable, with role separation.
@@ -402,7 +398,7 @@ test("constructor rejects self, token and feed role addresses", async () => {
   const args = [
     await owner.getAddress(), await treasury.getAddress(),
     await guardian.getAddress(), token.address, feedAddrs,
-    firstDay, USD(1000), USD(10000),
+    firstDay, USD(1000),
   ];
   const withArg = (index, value) => args.map((arg, i) => (i === index ? value : arg));
   await assert.rejects(factory.deploy(...withArg(1, token.address)));
@@ -459,7 +455,6 @@ test("empty no-winner pools keep rolling the same money once per day", async () 
   await settleDay(btcFeed, jackpot, 0, USD(5), firstDay + 86400, 94000);
   const dayThree = await jackpot.getPool(0, USD(5), firstDay + 2 * 86400);
   assert.equal(dayThree.rolloverIn.toNumber(), USD(5).toNumber());
-  assert.equal((await jackpot.totalObligations()).toNumber(), USD(5).toNumber());
 });
 
 test("late oracle proof rolls the pool over early, submitted money never refunds", async () => {
@@ -519,7 +514,6 @@ test("pool with no predictions rolls over at close without an oracle update", as
   assert.equal(dayTwo.rolledOverAmount.toNumber(), USD(5).toNumber());
   const dayThree = await jackpot.getPool(0, USD(5), firstDay + 2 * 86400);
   assert.equal(dayThree.rolloverIn.toNumber(), USD(5).toNumber());
-  assert.equal((await jackpot.totalObligations()).toNumber(), USD(5).toNumber());
   // A pool with predictions still cannot roll over early this way.
   await buyAndSubmit(jackpot, alice, 0, USD(5), firstDay + 2 * 86400, 95000);
   await advanceTo(firstDay + 3 * 86400);
@@ -538,7 +532,7 @@ test("malformed token return credits claimable and withdraw recovers", async () 
   const jackpot = await deployOne(artifacts.jackpot, owner,
     await owner.getAddress(), await treasury.getAddress(),
     await guardian.getAddress(), badToken.address,
-    feeds.map((f) => f.address), firstDay, USD(1000), USD(10000));
+    feeds.map((f) => f.address), firstDay, USD(1000));
   await jackpot.setPaused(false);
   await badToken.connect(alice).faucet(USD(100));
   await badToken.connect(alice).approve(jackpot.address, USD(100));
@@ -556,7 +550,6 @@ test("malformed token return credits claimable and withdraw recovers", async () 
   const before = await badToken.balanceOf(aliceAddr);
   await jackpot.connect(alice).withdraw();
   assert.equal((await badToken.balanceOf(aliceAddr)).sub(before).toNumber(), USD(10).toNumber());
-  assert.equal((await jackpot.totalObligations()).toNumber(), 0);
 });
 
 test("player ticket ids page without an unbounded return", async () => {

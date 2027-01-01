@@ -95,8 +95,10 @@ contract PvPJackpot {
     ///         share at settlement; player prizes and refunds never
     ///         depend on this address.
     address public treasury;
-    /// @notice Incident-response address that can pause entry but
-    ///         cannot unpause, move funds or change any setting.
+    /// @notice Incident-response address that can pause entry and
+    ///         freeze a money-moving lane for at most two hours,
+    ///         but cannot unpause, extend, move funds or change
+    ///         any setting.
     address public guardian;
     IJackpotToken public immutable stakeToken;
     IJackpotPriceFeed public immutable btcFeed;
@@ -108,19 +110,93 @@ contract PvPJackpot {
     IJackpotPriceFeed public immutable spcxFeed;
     uint256 public immutable firstDayStart;
     bool public paused;
+    uint8 internal constant LANE_REFUNDS = 0;
+    uint8 internal constant LANE_SETTLEMENT = 1;
+    uint8 internal constant LANE_CLAIMS = 2;
+
+    // Level 2 emergency lane freezes. Level 1 is the intake
+    // pause. A freeze stops one money-moving lane during an
+    // incident, never changes a recipient or amount, never
+    // applies to one user, and always expires on its own.
+    struct LaneFreeze {
+        uint256 incidentStart;
+        uint256 expiresAt;
+        uint256 guardianCooldownUntil;
+        address frozenBy;
+    }
+    mapping(uint8 => LaneFreeze) private _laneFreezes;
+    event LaneFrozen(uint8 indexed lane, address indexed by, uint256 expiresAt);
+    event LaneFreezeExtended(uint8 indexed lane, address indexed by, uint256 expiresAt);
+    event LaneUnfrozen(uint8 indexed lane, address indexed by);
+
+    function laneFreeze(uint8 lane) external view returns (
+        bool active, uint256 incidentStart, uint256 expiresAt,
+        address frozenBy, uint256 guardianCooldownUntil
+    ) {
+        require(lane <= 2, "INVALID_LANE");
+        LaneFreeze storage f = _laneFreezes[lane];
+        return (f.expiresAt > block.timestamp, f.incidentStart,
+            f.expiresAt, f.frozenBy, f.guardianCooldownUntil);
+    }
+
+    error LaneIsFrozen(uint8 lane);
+    function _requireLaneOpen(uint8 lane) internal view {
+        if (_laneFreezes[lane].expiresAt > block.timestamp) revert LaneIsFrozen(lane);
+    }
+    function _activeFreeze(uint8 lane) internal view returns (LaneFreeze storage f) {
+        require(msg.sender == owner, "NOT_OWNER");
+        require(lane <= 2, "INVALID_LANE");
+        f = _laneFreezes[lane];
+        require(f.expiresAt > block.timestamp, "NOT_FROZEN");
+    }
+
+    /// @notice Guardian: at most 2 hours, then a 24 hour cooldown
+    ///         on that lane. Owner: 24 hours, extendable in 24
+    ///         hour steps to 10 days from the incident start.
+    function freezeLane(uint8 lane) external {
+        require(lane <= 2, "INVALID_LANE");
+        bool isGuardian = msg.sender == guardian;
+        require(isGuardian || msg.sender == owner, "NOT_AUTHORIZED");
+        LaneFreeze storage f = _laneFreezes[lane];
+        require(f.expiresAt <= block.timestamp, "ALREADY_FROZEN");
+        uint256 duration = 24 hours;
+        if (isGuardian) {
+            require(block.timestamp >= f.guardianCooldownUntil, "COOLDOWN");
+            duration = 2 hours;
+            f.guardianCooldownUntil = block.timestamp + 26 hours;
+        }
+        f.incidentStart = block.timestamp;
+        f.expiresAt = block.timestamp + duration;
+        f.frozenBy = msg.sender;
+        emit LaneFrozen(lane, msg.sender, f.expiresAt);
+    }
+
+    function extendLaneFreeze(uint8 lane) external {
+        LaneFreeze storage f = _activeFreeze(lane);
+        uint256 cap = f.incidentStart + 10 days;
+        uint256 next = f.expiresAt + 24 hours;
+        if (next > cap) next = cap;
+        require(next > f.expiresAt, "CAP_REACHED");
+        f.expiresAt = next;
+        if (f.frozenBy == guardian) f.guardianCooldownUntil = next + 24 hours;
+        emit LaneFreezeExtended(lane, msg.sender, next);
+    }
+
+    function unfreezeLane(uint8 lane) external {
+        LaneFreeze storage f = _activeFreeze(lane);
+        if (f.frozenBy == guardian) {
+            f.guardianCooldownUntil = block.timestamp + 24 hours;
+        }
+        f.incidentStart = 0;
+        f.expiresAt = 0;
+        f.frozenBy = address(0);
+        emit LaneUnfrozen(lane, msg.sender);
+    }
+
     /// @notice Highest ticket tier that may be bought or submitted.
     ///         Soft launch setting is $5, so only $1 and $5 tickets
     ///         can be played. Adjustable by the owner.
     uint256 public maxTicketTier;
-    /// @notice Total escrow cap across ticket box balances,
-    ///         submitted pools, rollover and unclaimed pull-payment
-    ///         balances. New purchases that would push obligations
-    ///         past this cap revert. Adjustable by the owner.
-    uint256 public totalExposureCap;
-    /// @notice Current obligations against totalExposureCap.
-    ///         Increases when ticket money is pulled and decreases
-    ///         only when money actually leaves this contract.
-    uint256 public totalObligations;
 
     mapping(bytes32 => Pool) private _pools;
     // Submitted tickets per pool keyed by prediction, counted at
@@ -152,7 +228,6 @@ contract PvPJackpot {
     event TreasuryUpdated(address indexed previousTreasury, address indexed newTreasury);
     event GuardianUpdated(address indexed previousGuardian, address indexed newGuardian);
     event MaxTicketTierUpdated(uint256 previousMax, uint256 newMax);
-    event TotalExposureCapUpdated(uint256 previousCap, uint256 newCap);
 
     modifier nonReentrant() {
         require(_lock == 1, "REENTRANT");
@@ -172,8 +247,7 @@ contract PvPJackpot {
         address stakeToken_,
         address[7] memory feeds_,
         uint256 firstDayStart_,
-        uint256 maxTicketTier_,
-        uint256 totalExposureCap_
+        uint256 maxTicketTier_
     ) {
         require(owner_ != address(0) && treasury_ != address(0), "INVALID_ADDRESS");
         require(guardian_ != address(0), "INVALID_ADDRESS");
@@ -196,7 +270,6 @@ contract PvPJackpot {
         require(owner_ != stakeToken_ && treasury_ != stakeToken_ &&
             guardian_ != stakeToken_, "ROLES_MUST_DIFFER");
         _requireTier(maxTicketTier_);
-        require(totalExposureCap_ >= maxTicketTier_, "INVALID_TOTAL_CAP");
         require(firstDayStart_ % DAY == 0 && firstDayStart_ + DAY > block.timestamp, "INVALID_FIRST_DAY");
         for (uint256 i = 0; i < feeds_.length; i++) {
             require(feeds_[i] != address(0), "INVALID_ADDRESS");
@@ -212,7 +285,6 @@ contract PvPJackpot {
         treasury = treasury_;
         guardian = guardian_;
         maxTicketTier = maxTicketTier_;
-        totalExposureCap = totalExposureCap_;
         // Start paused: entry opens only when the owner unpauses
         // after verifying the deployment on-chain.
         paused = true;
@@ -233,12 +305,12 @@ contract PvPJackpot {
         }
     }
 
-    /// @notice Owner may pause or unpause. The guardian may only
-    ///         pause. Pausing never blocks unused ticket refunds,
-    ///         settlement, rollover, prize claims or withdraw.
+    /// @notice Level 1 intake pause. Owner may pause or unpause,
+    ///         the guardian may only pause. Existing money paths
+    ///         stay open unless their lane is emergency frozen.
     function setPaused(bool paused_) external {
         if (paused_) {
-            require(msg.sender == owner || msg.sender == guardian, "NOT_OWNER_OR_GUARDIAN");
+            require(msg.sender == owner || msg.sender == guardian, "NOT_AUTHORIZED");
         } else {
             require(msg.sender == owner, "NOT_OWNER");
         }
@@ -297,12 +369,6 @@ contract PvPJackpot {
         maxTicketTier = newMax;
     }
 
-    function setTotalExposureCap(uint256 newCap) external {
-        require(msg.sender == owner, "NOT_OWNER");
-        require(newCap > 0, "INVALID_TOTAL_CAP");
-        emit TotalExposureCapUpdated(totalExposureCap, newCap);
-        totalExposureCap = newCap;
-    }
 
     /// @notice Buy generic tickets of one tier into the ticket box,
     ///         in any quantity in a single transaction. Tickets are
@@ -314,14 +380,12 @@ contract PvPJackpot {
         require(tier <= maxTicketTier, "TIER_OVER_CAP");
         require(quantity > 0 && quantity <= MAX_TICKETS_PER_PURCHASE, "INVALID_QUANTITY");
         uint256 cost = tier * quantity;
-        require(totalObligations + cost <= totalExposureCap, "TOTAL_CAP_REACHED");
         uint256 balanceBefore = stakeToken.balanceOf(address(this));
         require(_callToken(abi.encodeWithSelector(
             IJackpotToken.transferFrom.selector, msg.sender, address(this), cost
         )), "TRANSFER_FAILED");
         // Reject fee-on-transfer behaviour: exactly `cost` must arrive.
         require(stakeToken.balanceOf(address(this)) - balanceBefore == cost, "STAKE_NOT_RECEIVED");
-        totalObligations += cost;
         _ticketBox[msg.sender][tier] += quantity;
         boxBalance = _ticketBox[msg.sender][tier];
         emit TicketsBought(msg.sender, tier, quantity, boxBalance);
@@ -329,6 +393,7 @@ contract PvPJackpot {
 
     /// @notice Refund unused tickets from the ticket box in full.
     function refundTickets(uint256 tier, uint256 quantity) external nonReentrant returns (uint256 boxBalance) {
+        _requireLaneOpen(LANE_REFUNDS);
         _requireTier(tier);
         require(quantity > 0, "INVALID_QUANTITY");
         require(_ticketBox[msg.sender][tier] >= quantity, "NOT_ENOUGH_TICKETS");
@@ -381,6 +446,7 @@ contract PvPJackpot {
     /// @notice Settle one daily pool from the first feed update at or
     ///         after candle close. Anyone may call this.
     function settlePool(uint8 symbol, uint256 tier, uint256 dayStart, uint80 closeRoundId) external nonReentrant {
+        _requireLaneOpen(LANE_SETTLEMENT);
         _requireSymbol(symbol);
         _requireTier(tier);
         bytes32 series = _seriesKey(symbol, tier);
@@ -430,6 +496,7 @@ contract PvPJackpot {
     ///         moves into the next day pool for the same symbol and
     ///         tier. Anyone may call this after the grace period.
     function rolloverPool(uint8 symbol, uint256 tier, uint256 dayStart) external nonReentrant {
+        _requireLaneOpen(LANE_SETTLEMENT);
         _requireSymbol(symbol);
         _requireTier(tier);
         bytes32 series = _seriesKey(symbol, tier);
@@ -466,6 +533,7 @@ contract PvPJackpot {
         uint256 dayStart,
         uint80 roundId
     ) external nonReentrant {
+        _requireLaneOpen(LANE_SETTLEMENT);
         _requireSymbol(symbol);
         _requireTier(tier);
         bytes32 series = _seriesKey(symbol, tier);
@@ -509,6 +577,7 @@ contract PvPJackpot {
     ///         predictions have no claim and no refund; their money
     ///         stays in the pool or rolls over with it.
     function claimTicket(uint256 ticketId) external nonReentrant returns (uint256 amount) {
+        _requireLaneOpen(LANE_CLAIMS);
         require(ticketId < _tickets.length, "UNKNOWN_TICKET");
         Ticket storage ticket = _tickets[ticketId];
         require(!ticket.claimed, "ALREADY_CLAIMED");
@@ -527,13 +596,13 @@ contract PvPJackpot {
     ///         including the owner, can withdraw player money or
     ///         another account balance through this function.
     function withdraw() external nonReentrant {
+        _requireLaneOpen(LANE_CLAIMS);
         uint256 amount = claimable[msg.sender];
         require(amount > 0, "NOTHING_TO_WITHDRAW");
         claimable[msg.sender] = 0;
         require(_callToken(abi.encodeWithSelector(
             IJackpotToken.transfer.selector, msg.sender, amount
         )), "TRANSFER_FAILED");
-        totalObligations -= amount;
         emit Withdrawn(msg.sender, amount);
     }
 
@@ -612,7 +681,6 @@ contract PvPJackpot {
         if (_callToken(abi.encodeWithSelector(
             IJackpotToken.transfer.selector, to, amount
         ))) {
-            totalObligations -= amount;
         } else {
             claimable[to] += amount;
         }

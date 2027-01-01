@@ -47,7 +47,7 @@ contract by the owner wallet; they are not migrated.
    && npm run compile` with solc 0.8.30, cancun target, optimizer
    settings in `contracts/package.json`.
 3. Read role and cap state from the contract: owner, treasury,
-   guardian, publisher, paused state, tier caps, total escrow caps,
+   guardian, publisher, paused state, tier caps, emergency lane state,
    feed addresses, and sports forwarder and workflow identity where
    applicable.
 4. Confirm the site configuration points at the same addresses.

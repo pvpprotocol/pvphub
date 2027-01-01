@@ -40,7 +40,7 @@ function compile() {
     language: "Solidity",
     sources,
     settings: {
-      optimizer: { enabled: true, runs: 200 },
+      optimizer: { enabled: true, runs: 1 },
       viaIR: true,
       // Shanghai for the local EVM: ganache does not execute the
       // cancun MCOPY opcode. Logic is identical; the production
@@ -112,7 +112,6 @@ async function deployWorld() {
     ethers.utils.id("test-workflow"),
     addr.workflowOwner,
     ethers.utils.formatBytes32String("testflow").slice(0, 22),
-    USD(10000),
     addr.guardian,
   ]]);
 
@@ -233,10 +232,18 @@ test("no creator referrer: treasury takes 7 percent, RED wins", async () => {
 
   const treasuryBefore = await w.balance(w.addr.treasury);
   const referrerBefore = await w.balance(w.addr.referrer);
+  const aliceBefore = await w.balance(w.addr.alice);
+  const bobBefore = await w.balance(w.addr.bob);
+  // Winner claims first: the single claim still distributes the
+  // loser cashback and the full treasury share at once.
   await w.arena.connect(w.bob).claimDuel(1);
+  assert.equal((await w.balance(w.addr.bob)).sub(bobBefore).toString(), USD(18).toString());
+  assert.equal((await w.balance(w.addr.alice)).sub(aliceBefore).toString(), USD(0.6).toString());
   assert.equal((await w.balance(w.addr.treasury)).sub(treasuryBefore).toString(), USD(1.4).toString());
   assert.equal((await w.balance(w.addr.referrer)).sub(referrerBefore).toString(), "0");
   assert.equal((await w.arenaBalance()).toString(), "0");
+  await expectRevert(w.arena.connect(w.bob).claimDuel(1), "second claim winner");
+  await expectRevert(w.arena.connect(w.alice).claimDuel(1), "second claim loser");
 });
 
 test("tie refunds both players in full with zero fees", async () => {
@@ -589,7 +596,7 @@ test("authorized question publisher, revocation and constructor validation", asy
     w.feeds.HYPE.address, w.feeds.BNB.address, w.forwarderContract.address,
     ethers.utils.id("test-workflow"), w.addr.workflowOwner,
     ethers.utils.formatBytes32String("testflow").slice(0, 22),
-    USD(10000), w.addr.guardian,
+    w.addr.guardian,
   ];
   const withArg = (index, value) => baseArgs.map((arg, i) => (i === index ? value : arg));
   await expectRevert(factory.deploy(withArg(0, ZERO)), "zero owner");
@@ -598,15 +605,14 @@ test("authorized question publisher, revocation and constructor validation", asy
   await expectRevert(factory.deploy(withArg(4, USD(7))), "non-tier cap");
   await expectRevert(factory.deploy(withArg(1, w.addr.owner)), "publisher equals owner");
   await expectRevert(factory.deploy(withArg(3, w.addr.owner)), "treasury equals owner");
-  await expectRevert(factory.deploy(withArg(15, w.addr.creator)), "guardian equals publisher");
-  await expectRevert(factory.deploy(withArg(14, USD(50))), "total cap below one matched duel");
+  await expectRevert(factory.deploy(withArg(14, w.addr.creator)), "guardian equals publisher");
   // No role may be the stake token or a feed, and the token may
   // not be a feed: payout shares to those addresses would lock.
   await expectRevert(factory.deploy(withArg(3, w.token.address)), "treasury equals token");
   await expectRevert(factory.deploy(withArg(3, w.feeds.BTC.address)), "treasury equals feed");
   await expectRevert(factory.deploy(withArg(0, w.token.address)), "owner equals token");
   await expectRevert(factory.deploy(withArg(1, w.feeds.ETH.address)), "publisher equals feed");
-  await expectRevert(factory.deploy(withArg(15, w.token.address)), "guardian equals token");
+  await expectRevert(factory.deploy(withArg(14, w.token.address)), "guardian equals token");
   await expectRevert(factory.deploy(withArg(10, w.feeds.BNB.address)), "forwarder equals feed");
   await expectRevert(factory.deploy(withArg(2, w.feeds.BTC.address)), "token equals feed");
   // A role may not be the arena itself, even when the deployment
@@ -767,11 +773,10 @@ test("sports result is the 90 minute score only", async () => {
 });
 
 
-test("soft launch caps, guardian pause and withdraw cannot take player money", async () => {
+test("tier cap, no total cap, guardian pause and withdraw limits", async () => {
   const w = await deployWorld();
-  // Soft launch settings: $5 per duel, $12 total escrow.
+  // Per-duel tier cap only: there is no total exposure cap.
   await w.arena.setMaxEntryStake(USD(5));
-  await w.arena.setTotalExposureCap(USD(12));
   const q = await w.makeQuestion();
   await expectRevert(
     w.arena.connect(w.alice).enterDuel(q.id, USD(10), true, ZERO),
@@ -779,14 +784,10 @@ test("soft launch caps, guardian pause and withdraw cannot take player money", a
   );
   await w.arena.connect(w.alice).enterDuel(q.id, USD(5), true, ZERO);
   await w.arena.connect(w.bob).enterDuel(q.id, USD(5), false, ZERO);
-  assert.equal((await w.arena.totalObligations()).toString(), USD(10).toString());
-  // One more $5 request would exceed the $12 total cap.
-  await expectRevert(
-    w.arena.connect(w.carol).enterDuel(q.id, USD(5), true, ZERO),
-    "total exposure cap"
-  );
-  await w.arena.connect(w.carol).enterDuel(q.id, USD(1), true, ZERO);
-  assert.equal((await w.arena.totalObligations()).toString(), USD(11).toString());
+  // Any number of further requests may enter: no total cap.
+  await w.arena.connect(w.carol).enterDuel(q.id, USD(5), true, ZERO);
+  await w.arena.connect(w.dave).enterDuel(q.id, USD(5), true, ZERO);
+  await w.arena.connect(w.erin).enterDuel(q.id, USD(1), true, ZERO);
 
   // Nobody can withdraw escrowed player money: not the owner, not
   // the guardian, not a stranger. withdraw only pays the caller
@@ -794,7 +795,7 @@ test("soft launch caps, guardian pause and withdraw cannot take player money", a
   for (const signer of [w.owner, w.guardian, w.stranger, w.treasury]) {
     await expectRevert(w.arena.connect(signer).withdraw(), "withdraw with no claimable");
   }
-  assert.equal((await w.arenaBalance()).toString(), USD(11).toString());
+  assert.equal((await w.arenaBalance()).toString(), USD(21).toString());
 
   // Guardian can pause but cannot unpause or change settings.
   await w.arena.connect(w.guardian).pause();
@@ -811,9 +812,8 @@ test("soft launch caps, guardian pause and withdraw cannot take player money", a
     w.arena.connect(w.guardian).setTreasury(w.addr.guardian),
     "guardian sets treasury"
   );
-  // Exits stay open while paused and release obligations.
+  // Exits stay open under the level 1 intake pause alone.
   await w.arena.connect(w.carol).cancelDuel(2);
-  assert.equal((await w.arena.totalObligations()).toString(), USD(10).toString());
   await w.arena.unpause();
 
   // Role updates keep separation, and ownership is two-step.
@@ -996,7 +996,7 @@ test("adversarial: malformed token return credits claimable, never blocks payout
     w.feeds.HYPE.address, w.feeds.BNB.address, w.forwarderContract.address,
     ethers.utils.id("test-workflow"), w.addr.workflowOwner,
     ethers.utils.formatBytes32String("testflow").slice(0, 22),
-    USD(10000), w.addr.guardian,
+    w.addr.guardian,
   ]]);
   await arena.connect(w.owner).unpause();
   await badToken.connect(w.alice).faucet(USD(100));
@@ -1015,5 +1015,113 @@ test("adversarial: malformed token return credits claimable, never blocks payout
   const before = await badToken.balanceOf(w.addr.alice);
   await arena.connect(w.alice).withdraw();
   assert.equal((await badToken.balanceOf(w.addr.alice)).sub(before).toNumber(), USD(10).toNumber());
-  assert.equal((await arena.totalObligations()).toNumber(), 0);
+});
+
+test("five duels: only the two unmatched refund, matched untouched", async () => {
+  const w = await deployWorld();
+  const questions = [];
+  for (let i = 0; i < 5; i++) questions.push(await w.makeQuestion());
+  for (const q of questions) {
+    await w.arena.connect(w.alice).enterDuel(q.id, USD(1), true, ZERO);
+  }
+  for (const opponent of [w.bob, w.carol, w.dave]) {
+    const q = questions[[w.bob, w.carol, w.dave].indexOf(opponent)];
+    await w.arena.connect(opponent).enterDuel(q.id, USD(1), false, ZERO);
+  }
+  for (let id = 1; id <= 3; id++) assert.equal((await w.arena.duels(id)).status, 1);
+  for (let id = 4; id <= 5; id++) assert.equal((await w.arena.duels(id)).status, 0);
+  // Matched duels cannot be cancelled by anyone.
+  for (const signer of [w.alice, w.bob, w.owner, w.guardian, w.stranger]) {
+    await expectRevert(w.arena.connect(signer).cancelDuel(1), "cancel matched");
+  }
+  await w.travelTo(Math.max(...questions.map((q) => q.start)) + 1);
+  const aliceBefore = await w.balance(w.addr.alice);
+  const arenaBefore = await w.arenaBalance();
+  await w.arena.refundExpiredOpenDuels([4, 5]);
+  assert.equal((await w.balance(w.addr.alice)).sub(aliceBefore).toString(), USD(2).toString());
+  assert.equal(arenaBefore.sub(await w.arenaBalance()).toString(), USD(2).toString());
+  for (let id = 1; id <= 3; id++) assert.equal((await w.arena.duels(id)).status, 1);
+  for (let id = 4; id <= 5; id++) assert.equal((await w.arena.duels(id)).status, 4);
+  await expectRevert(w.arena.refundExpiredOpenDuel(4), "double refund");
+  await expectRevert(w.arena.refundExpiredOpenDuels([5]), "double batch refund");
+  await expectRevert(w.arena.connect(w.alice).cancelDuel(4), "cancel refunded");
+});
+
+test("cancel versus accept race resolves by transaction order", async () => {
+  const w = await deployWorld();
+  const q1 = await w.makeQuestion();
+  const q2 = await w.makeQuestion();
+  // Cancel lands first: exact stake back, later entry cannot match
+  // the cancelled request and opens its own request instead.
+  await w.arena.connect(w.alice).enterDuel(q1.id, USD(5), true, ZERO);
+  const aliceBefore = await w.balance(w.addr.alice);
+  await w.arena.connect(w.alice).cancelDuel(1);
+  assert.equal((await w.balance(w.addr.alice)).sub(aliceBefore).toString(), USD(5).toString());
+  await w.arena.connect(w.bob).enterDuel(q1.id, USD(5), false, ZERO);
+  assert.equal((await w.arena.duels(1)).status, 3); // Cancelled
+  assert.equal((await w.arena.duels(2)).status, 0); // bob open, unmatched
+  assert.equal((await w.arena.duels(2)).creator, w.addr.bob);
+  // Accept lands first: cancel is then impossible for everyone.
+  await w.arena.connect(w.alice).enterDuel(q2.id, USD(5), true, ZERO);
+  await w.arena.connect(w.bob).enterDuel(q2.id, USD(5), false, ZERO);
+  assert.equal((await w.arena.duels(3)).status, 1); // Matched
+  for (const signer of [w.alice, w.bob, w.owner, w.guardian]) {
+    await expectRevert(w.arena.connect(signer).cancelDuel(3), "cancel after accept");
+  }
+});
+
+test("neither sports pick correct: each stake refunds to its owner", async () => {
+  const w = await deployWorld();
+  const kickoff = (await w.now()) + 3600;
+  const settlement = kickoff + 3 * 3600;
+  await w.arena.connect(w.creator).createSportsQuestion(
+    "Team A vs Team B", "ref-primary-none", "ref-secondary-none",
+    kickoff - 120, settlement);
+  // Alice picks Win, bob picks Lose, the match is a Draw.
+  await w.arena.connect(w.alice).enterSportsDuel(1, USD(10), 0, w.addr.referrer);
+  await w.arena.connect(w.bob).enterSportsDuel(1, USD(10), 2, ZERO);
+  const metadata = ethers.utils.solidityPack(
+    ["bytes32", "bytes10", "address"],
+    [ethers.utils.id("test-workflow"),
+     ethers.utils.formatBytes32String("testflow").slice(0, 22), w.addr.workflowOwner]);
+  const refHash = ethers.utils.keccak256(ethers.utils.defaultAbiCoder.encode(
+    ["string", "string"], ["ref-primary-none", "ref-secondary-none"]));
+  const report = ethers.utils.defaultAbiCoder.encode(
+    ["uint256", "bytes32", "uint8", "uint8", "uint8"], [1, refHash, 1, 1, 0]);
+  await w.travelTo(settlement);
+  await w.forwarderContract.forward(w.arena.address, metadata, report);
+  await w.arena.settleSportsDuel(1);
+  assert.equal((await w.arena.duels(1)).winner, ZERO);
+  const before = {};
+  for (const [name, address] of Object.entries(w.addr)) {
+    before[name] = await w.balance(address);
+  }
+  await w.arena.connect(w.bob).claimDuel(1);
+  assert.equal((await w.balance(w.addr.alice)).sub(before.alice).toString(), USD(10).toString());
+  assert.equal((await w.balance(w.addr.bob)).sub(before.bob).toString(), USD(10).toString());
+  assert.equal((await w.balance(w.addr.treasury)).sub(before.treasury).toString(), "0");
+  assert.equal((await w.balance(w.addr.referrer)).sub(before.referrer).toString(), "0");
+  assert.equal((await w.arenaBalance()).toString(), "0");
+  await expectRevert(w.arena.connect(w.alice).claimDuel(1), "second refund claim");
+});
+
+test("specific accept reverts after cancel instead of opening a request", async () => {
+  const w = await deployWorld();
+  const q = await w.makeQuestion();
+  await w.arena.connect(w.alice).enterDuel(q.id, USD(5), true, w.addr.referrer);
+  await w.arena.connect(w.alice).cancelDuel(1);
+  const bobBefore = await w.balance(w.addr.bob);
+  await expectRevert(w.arena.connect(w.bob).acceptDuel(1, 0), "accept cancelled");
+  assert.equal((await w.balance(w.addr.bob)).toString(), bobBefore.toString());
+  assert.equal((await w.arena.nextDuelId()).toNumber(), 2);
+  // A live specific accept matches exactly that request.
+  await w.arena.connect(w.alice).enterDuel(q.id, USD(5), true, w.addr.referrer);
+  await expectRevert(w.arena.connect(w.bob).acceptDuel(2, 1), "same outcome accept");
+  await expectRevert(w.arena.connect(w.alice).acceptDuel(2, 0), "self accept");
+  await w.arena.connect(w.bob).acceptDuel(2, 0);
+  const duel = await w.arena.duels(2);
+  assert.equal(duel.status, 1);
+  assert.equal(duel.challenger, w.addr.bob);
+  assert.equal(duel.referrer, w.addr.referrer);
+  await expectRevert(w.arena.connect(w.carol).acceptDuel(2, 0), "accept matched");
 });
