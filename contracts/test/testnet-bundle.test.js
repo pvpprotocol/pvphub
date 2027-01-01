@@ -47,9 +47,12 @@ test("mainnet chain id is refused", () => {
   assert.ok(validateConfig(config, NOW).some((e) => e.includes("46630")));
 });
 
-test("shared role wallets are refused", () => {
+test("owner may be treasury, other shared roles refused", () => {
   const config = validConfig();
   config.treasury = config.owner;
+  assert.equal(validateConfig(config, NOW)
+    .some((e) => e.includes("roles must be separate")), false);
+  config.guardian = config.owner;
   assert.ok(validateConfig(config, NOW)
     .some((e) => e.includes("roles must be separate")));
 });
