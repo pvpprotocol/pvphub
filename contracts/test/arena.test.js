@@ -597,7 +597,10 @@ test("authorized question publisher, revocation and constructor validation", asy
   await expectRevert(factory.deploy(withArg(6, w.feeds.BTC.address)), "duplicate feed");
   await expectRevert(factory.deploy(withArg(4, USD(7))), "non-tier cap");
   await expectRevert(factory.deploy(withArg(1, w.addr.owner)), "publisher equals owner");
-  await expectRevert(factory.deploy(withArg(3, w.addr.owner)), "treasury equals owner");
+  // Owner may also be treasury; every other overlap still reverts.
+  const ownerTreasuryArena = await factory.deploy(withArg(3, w.addr.owner));
+  assert.equal(await ownerTreasuryArena.owner(), w.addr.owner);
+  assert.equal(await ownerTreasuryArena.treasury(), w.addr.owner);
   await expectRevert(factory.deploy(withArg(15, w.addr.creator)), "guardian equals publisher");
   await expectRevert(factory.deploy(withArg(14, USD(50))), "total cap below one matched duel");
   // No role may be the stake token or a feed, and the token may
@@ -614,8 +617,9 @@ test("authorized question publisher, revocation and constructor validation", asy
   const nonce = await w.provider.getTransactionCount(w.addr.owner);
   const predicted = ethers.utils.getContractAddress({ from: w.addr.owner, nonce });
   await expectRevert(factory.deploy(withArg(3, predicted)), "treasury equals arena itself");
-  // Every role pair must differ, including treasury against the
-  // sports forwarder and the workflow owner against every role.
+  // Every role pair except owner/treasury must differ, including
+  // treasury against the sports forwarder and the workflow owner
+  // against every role.
   await expectRevert(factory.deploy(withArg(3, w.forwarderContract.address)), "treasury equals forwarder");
   await expectRevert(factory.deploy(withArg(12, w.addr.owner)), "workflow owner equals owner");
   await expectRevert(factory.deploy(withArg(12, w.addr.creator)), "workflow owner equals publisher");
@@ -816,8 +820,12 @@ test("soft launch caps, guardian pause and withdraw cannot take player money", a
   assert.equal((await w.arena.totalObligations()).toString(), USD(10).toString());
   await w.arena.unpause();
 
-  // Role updates keep separation, and ownership is two-step.
-  await expectRevert(w.arena.setTreasury(w.addr.owner), "treasury equals owner");
+  // Role updates keep separation except owner/treasury, and
+  // ownership is two-step. Treasury may rotate onto the owner.
+  await w.arena.setTreasury(w.addr.owner);
+  assert.equal(await w.arena.treasury(), w.addr.owner);
+  await expectRevert(w.arena.setTreasury(w.addr.owner), "treasury rotation to itself");
+  await w.arena.setTreasury(w.addr.treasury);
   await expectRevert(w.arena.setTreasury(w.arena.address), "treasury equals arena itself");
   await expectRevert(w.arena.setTreasury(w.token.address), "treasury equals token");
   await expectRevert(w.arena.setTreasury(w.feeds.BTC.address), "treasury equals feed");
@@ -846,17 +854,13 @@ test("soft launch caps, guardian pause and withdraw cannot take player money", a
   await w.arena.transferOwnership(w.addr.stranger);
   assert.equal(await w.arena.owner(), w.addr.owner);
   await expectRevert(w.arena.connect(w.alice).acceptOwnership(), "wrong pending owner");
-  // Separation is re-checked at acceptance: rotating the treasury
-  // onto the pending owner after the transfer started blocks it
-  // until the overlap is removed.
+  // Separation is re-checked at acceptance. Rotating treasury
+  // onto the pending owner is permitted, so acceptance makes the
+  // new owner and treasury the same wallet.
   await w.arena.setTreasury(w.addr.stranger);
-  await expectRevert(
-    w.arena.connect(w.stranger).acceptOwnership(),
-    "pending owner became treasury"
-  );
-  await w.arena.setTreasury(w.addr.treasury);
   await w.arena.connect(w.stranger).acceptOwnership();
   assert.equal(await w.arena.owner(), w.addr.stranger);
+  assert.equal(await w.arena.treasury(), w.addr.stranger);
 });
 
 test("recorded sports result settles after grace, never emergency refunds", async () => {
