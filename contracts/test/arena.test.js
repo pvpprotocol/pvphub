@@ -604,7 +604,8 @@ test("authorized question publisher, revocation and constructor validation", asy
   await expectRevert(factory.deploy(withArg(6, w.feeds.BTC.address)), "duplicate feed");
   await expectRevert(factory.deploy(withArg(4, USD(7))), "non-tier cap");
   await expectRevert(factory.deploy(withArg(1, w.addr.owner)), "publisher equals owner");
-  await expectRevert(factory.deploy(withArg(3, w.addr.owner)), "treasury equals owner");
+  const ownerTreasury = await factory.deploy(withArg(3, w.addr.owner));
+  assert.equal(await ownerTreasury.treasury(), w.addr.owner);
   await expectRevert(factory.deploy(withArg(14, w.addr.creator)), "guardian equals publisher");
   // No role may be the stake token or a feed, and the token may
   // not be a feed: payout shares to those addresses would lock.
@@ -817,7 +818,9 @@ test("tier cap, no total cap, guardian pause and withdraw limits", async () => {
   await w.arena.unpause();
 
   // Role updates keep separation, and ownership is two-step.
-  await expectRevert(w.arena.setTreasury(w.addr.owner), "treasury equals owner");
+  await w.arena.setTreasury(w.addr.owner);
+  assert.equal(await w.arena.treasury(), w.addr.owner);
+  await w.arena.setTreasury(w.addr.treasury);
   await expectRevert(w.arena.setTreasury(w.arena.address), "treasury equals arena itself");
   await expectRevert(w.arena.setTreasury(w.token.address), "treasury equals token");
   await expectRevert(w.arena.setTreasury(w.feeds.BTC.address), "treasury equals feed");
@@ -850,13 +853,12 @@ test("tier cap, no total cap, guardian pause and withdraw limits", async () => {
   // onto the pending owner after the transfer started blocks it
   // until the overlap is removed.
   await w.arena.setTreasury(w.addr.stranger);
-  await expectRevert(
-    w.arena.connect(w.stranger).acceptOwnership(),
-    "pending owner became treasury"
-  );
-  await w.arena.setTreasury(w.addr.treasury);
   await w.arena.connect(w.stranger).acceptOwnership();
-  assert.equal(await w.arena.owner(), w.addr.stranger);
+  assert.equal(await w.arena.treasury(), w.addr.stranger);
+  await w.arena.connect(w.stranger).setTreasury(w.addr.treasury);
+  await w.arena.connect(w.stranger).transferOwnership(w.addr.owner);
+  await w.arena.acceptOwnership();
+  assert.equal(await w.arena.owner(), w.addr.owner);
 });
 
 test("recorded sports result settles after grace, never emergency refunds", async () => {

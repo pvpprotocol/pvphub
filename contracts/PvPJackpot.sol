@@ -252,7 +252,7 @@ contract PvPJackpot {
         require(owner_ != address(0) && treasury_ != address(0), "INVALID_ADDRESS");
         require(guardian_ != address(0), "INVALID_ADDRESS");
         // Role separation is enforced, not just documented.
-        require(owner_ != treasury_ && owner_ != guardian_ &&
+        require(owner_ != guardian_ &&
             treasury_ != guardian_, "ROLES_MUST_DIFFER");
         require(stakeToken_ != address(0), "INVALID_ADDRESS");
         // Stake tiers are whole dollars in 6-decimal base units. A
@@ -323,8 +323,8 @@ contract PvPJackpot {
     function transferOwnership(address newOwner) external {
         require(msg.sender == owner, "NOT_OWNER");
         require(newOwner != address(0), "INVALID_ADDRESS");
-        require(newOwner != owner && newOwner != treasury &&
-            newOwner != guardian, "ROLES_MUST_DIFFER");
+        require(newOwner != owner && newOwner != guardian,
+            "ROLES_MUST_DIFFER");
         _requireNotSelfTokenOrFeed(newOwner);
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
@@ -334,7 +334,7 @@ contract PvPJackpot {
         require(msg.sender == pendingOwner, "NOT_PENDING_OWNER");
         // Re-check separation at acceptance: roles may have been
         // rotated onto the pending owner after the transfer started.
-        require(pendingOwner != treasury && pendingOwner != guardian,
+        require(pendingOwner != owner && pendingOwner != guardian,
             "ROLES_MUST_DIFFER");
         _requireNotSelfTokenOrFeed(pendingOwner);
         emit OwnershipTransferred(owner, pendingOwner);
@@ -345,8 +345,8 @@ contract PvPJackpot {
     function setTreasury(address newTreasury) external {
         require(msg.sender == owner, "NOT_OWNER");
         require(newTreasury != address(0), "INVALID_ADDRESS");
-        require(newTreasury != owner && newTreasury != treasury &&
-            newTreasury != guardian, "ROLES_MUST_DIFFER");
+        require(newTreasury != treasury && newTreasury != guardian,
+            "ROLES_MUST_DIFFER");
         _requireNotSelfTokenOrFeed(newTreasury);
         emit TreasuryUpdated(treasury, newTreasury);
         treasury = newTreasury;

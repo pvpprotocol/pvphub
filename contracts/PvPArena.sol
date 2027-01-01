@@ -225,6 +225,9 @@ contract PvPArena is IReportReceiver {
     }
 
     error LaneIsFrozen(uint8 lane);
+    error RolesMustDiffer();
+    error InvalidAddress();
+    error NotAuthorized();
     function _requireLaneOpen(uint8 lane) internal view {
         if (_laneFreezes[lane].expiresAt > block.timestamp) revert LaneIsFrozen(lane);
     }
@@ -241,7 +244,7 @@ contract PvPArena is IReportReceiver {
     function freezeLane(uint8 lane) external {
         require(lane <= 2, "INVALID_LANE");
         bool isGuardian = msg.sender == guardian;
-        require(isGuardian || msg.sender == owner, "NOT_AUTHORIZED");
+        if (!(isGuardian || msg.sender == owner)) revert NotAuthorized();
         LaneFreeze storage f = _laneFreezes[lane];
         require(f.expiresAt <= block.timestamp, "ALREADY_FROZEN");
         uint256 duration = 24 hours;
@@ -616,14 +619,15 @@ contract PvPArena is IReportReceiver {
             require(feeds[i] != config.stakeToken, "INVALID_FEED");
             require(IPriceFeed(feeds[i]).decimals() == 8, "INVALID_FEED");
             for (uint256 j = 0; j < roles.length; j++) {
-                require(roles[j] != feeds[i], "ROLES_MUST_DIFFER");
+                if (!(roles[j] != feeds[i])) revert RolesMustDiffer();
             }
         }
         for (uint256 j = 0; j < roles.length; j++) {
-            require(roles[j] != address(this), "INVALID_ADDRESS");
-            require(roles[j] != config.stakeToken, "ROLES_MUST_DIFFER");
+            if (!(roles[j] != address(this))) revert InvalidAddress();
+            if (!(roles[j] != config.stakeToken)) revert RolesMustDiffer();
             for (uint256 k = j + 1; k < roles.length; k++) {
-                require(roles[j] != roles[k], "ROLES_MUST_DIFFER");
+                if (j == 0 && k == 2) continue;
+                if (!(roles[j] != roles[k])) revert RolesMustDiffer();
             }
         }
     }
@@ -646,11 +650,14 @@ contract PvPArena is IReportReceiver {
     ///      keeps every setter, and acceptance of ownership, on
     ///      exactly the same rule.
     function _requireSeparated(address account) internal view {
-        require(account != owner && account != treasury && account != guardian &&
+        _requireSeparatedExcept(account, address(0));
+    }
+    function _requireSeparatedExcept(address account, address allowed) internal view {
+        if (!((account != owner || account == allowed) &&
+            (account != treasury || account == allowed) && account != guardian &&
             account != sportsForwarder && account != sportsWorkflowOwner &&
-            !questionCreators[account],
-            "ROLES_MUST_DIFFER");
-        require(!_isSelfTokenOrFeed(account), "INVALID_ADDRESS");
+            !questionCreators[account])) revert RolesMustDiffer();
+        if (!(!_isSelfTokenOrFeed(account))) revert InvalidAddress();
     }
 
     /// @notice The five supported stake tiers, in stake token base
@@ -1581,7 +1588,7 @@ contract PvPArena is IReportReceiver {
     ///         publishing questions. Existing money paths stay open
     ///         unless their lane is emergency frozen (level 2).
     function pause() external {
-        require(msg.sender == owner || msg.sender == guardian, "NOT_AUTHORIZED");
+        if (!(msg.sender == owner || msg.sender == guardian)) revert NotAuthorized();
         paused = true;
         emit Paused(msg.sender);
     }
@@ -1622,7 +1629,8 @@ contract PvPArena is IReportReceiver {
 
     function setTreasury(address newTreasury) external onlyOwner {
         require(newTreasury != address(0) && newTreasury != address(this), "INVALID_TREASURY");
-        _requireSeparated(newTreasury);
+        if (!(newTreasury != treasury)) revert RolesMustDiffer();
+        _requireSeparatedExcept(newTreasury, owner);
         emit TreasuryUpdated(treasury, newTreasury);
         treasury = newTreasury;
     }
@@ -1631,7 +1639,8 @@ contract PvPArena is IReportReceiver {
     ///         so a typo can never brick admin access.
     function transferOwnership(address newOwner) external onlyOwner {
         require(newOwner != address(0), "ZERO_OWNER");
-        _requireSeparated(newOwner);
+        if (!(newOwner != owner)) revert RolesMustDiffer();
+        _requireSeparatedExcept(newOwner, treasury);
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
     }
@@ -1640,7 +1649,8 @@ contract PvPArena is IReportReceiver {
         require(msg.sender == pendingOwner, "NOT_PENDING_OWNER");
         // Re-check separation at acceptance: roles may have been
         // rotated onto the pending owner after the transfer started.
-        _requireSeparated(pendingOwner);
+        if (!(pendingOwner != owner)) revert RolesMustDiffer();
+        _requireSeparatedExcept(pendingOwner, treasury);
         emit OwnershipTransferred(owner, pendingOwner);
         owner = pendingOwner;
         pendingOwner = address(0);

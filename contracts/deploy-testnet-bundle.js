@@ -58,10 +58,9 @@ function validateConfig(config, nowSeconds) {
       " (Robinhood Chain Testnet); this script never deploys elsewhere");
   }
 
-  // Every role must be a different wallet. The arena constructor
-  // enforces owner, publisher, treasury, guardian, forwarder and
-  // workflow owner pairwise; the jackpot enforces owner, treasury
-  // and guardian. Checking here fails before any gas is spent.
+  // Owner and treasury may be the same founder wallet. Every
+  // other role pair must differ. Constructors enforce the same
+  // rule; checking here fails before any gas is spent.
   const roles = {
     owner: config.owner,
     treasury: config.treasury,
@@ -75,7 +74,11 @@ function validateConfig(config, nowSeconds) {
   const roleEntries = Object.entries(roles).filter(([, v]) => isAddress(v));
   for (let i = 0; i < roleEntries.length; i++) {
     for (let j = i + 1; j < roleEntries.length; j++) {
-      if (roleEntries[i][1].toLowerCase() === roleEntries[j][1].toLowerCase()) {
+      const ownerTreasuryPair =
+        (roleEntries[i][0] === "owner" && roleEntries[j][0] === "treasury") ||
+        (roleEntries[i][0] === "treasury" && roleEntries[j][0] === "owner");
+      if (!ownerTreasuryPair &&
+          roleEntries[i][1].toLowerCase() === roleEntries[j][1].toLowerCase()) {
         fail("roles must be separate wallets: " + roleEntries[i][0] +
           " and " + roleEntries[j][0] + " are the same address");
       }

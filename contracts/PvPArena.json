@@ -88,6 +88,11 @@
     "type": "constructor"
   },
   {
+    "inputs": [],
+    "name": "InvalidAddress",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "uint8",
@@ -96,6 +101,16 @@
       }
     ],
     "name": "LaneIsFrozen",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotAuthorized",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "RolesMustDiffer",
     "type": "error"
   },
   {
